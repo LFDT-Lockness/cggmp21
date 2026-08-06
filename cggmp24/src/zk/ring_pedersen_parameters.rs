@@ -58,19 +58,26 @@ fn derive_challenge<const M: usize, D: Digest>(
         commitment,
     });
 
-    // generate bools by hand since we don't have rand
     let mut es = [false; M];
-    let mut current = rng.next_u32();
-    let mut bits_generated = 0;
-    for e_ref in es.iter_mut() {
-        if bits_generated == 32 {
-            current = rng.next_u32();
-            bits_generated = 0;
-        }
-        *e_ref = (current & 1) == 1;
-        current >>= 1;
-    }
+    es.iter_mut()
+        .zip(generate_bits(&mut rng))
+        .for_each(|(es_i, x)| *es_i = x);
     Challenge { es }
+}
+
+/// Generates bits using provided PRNG
+fn generate_bits(rng: &mut impl rand_core::RngCore) -> impl Iterator<Item = bool> + '_ {
+    /// Converts `u32` into iter of bits, from most to least significant
+    fn u32_to_bits(x: u32) -> impl Iterator<Item = bool> {
+        // Iterator over masks for every bit in u32: `1 << 31`, `1 << 30`, ..., `1`
+        let masks = std::iter::successors(Some(1 << 31), |mask| {
+            Some(mask >> 1).filter(|mask| *mask != 0)
+        });
+
+        masks.map(move |mask| (x & mask) != 0)
+    }
+
+    std::iter::repeat_with(|| rng.next_u32()).flat_map(|x| u32_to_bits(x))
 }
 
 /// Compute the proof for the given data, producing random commitment and
@@ -221,6 +228,44 @@ mod test {
             super::prove::<16, D>(&shared_state, &mut rng, data, &phi, &lambda).unwrap();
         if super::verify::<16, D>(&shared_state, data, &proof).is_ok() {
             panic!("proof should fail");
+        }
+    }
+
+    /// If we read N bits from bits generator, ceil(N/32) `next_u32()` calls must have been made
+    /// to the underlying rng
+    #[test]
+    fn bits_generator_consumes_bits_from_rng() {
+        struct CountCalls<R> {
+            next_u32_calls: usize,
+            inner: R,
+        }
+        impl<R: rand_core::RngCore> rand_core::RngCore for CountCalls<R> {
+            fn next_u32(&mut self) -> u32 {
+                self.next_u32_calls += 1;
+                self.inner.next_u32()
+            }
+
+            fn next_u64(&mut self) -> u64 {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+            fn fill_bytes(&mut self, _dest: &mut [u8]) {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+            fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), rand::Error> {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+        }
+
+        let mut rng = rand_dev::DevRng::new();
+        for bits in 0..1024 {
+            let mut rng = CountCalls {
+                next_u32_calls: 0,
+                inner: &mut rng,
+            };
+            let _generated_bits: Vec<bool> = super::generate_bits(&mut rng)
+                .take(bits)
+                .collect::<Vec<_>>();
+            assert_eq!(rng.next_u32_calls, bits.div_ceil(32));
         }
     }
 }
