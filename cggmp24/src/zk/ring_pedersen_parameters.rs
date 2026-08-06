@@ -76,7 +76,7 @@ fn generate_bits(rng: &mut impl rand_core::RngCore) -> impl Iterator<Item = bool
         masks.map(move |mask| (x & mask) != 0)
     }
 
-    std::iter::repeat_with(|| rng.next_u32()).flat_map(|x| u32_to_bits(x))
+    std::iter::repeat_with(|| rng.next_u32()).flat_map(u32_to_bits)
 }
 
 /// Compute the proof for the given data, producing random commitment and
