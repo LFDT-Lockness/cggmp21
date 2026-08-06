@@ -2,7 +2,6 @@
 //! version only.
 use digest::Digest;
 use paillier_zk::backend::Integer;
-use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use thiserror::Error;
@@ -266,6 +265,57 @@ mod test {
                 .take(bits)
                 .collect::<Vec<_>>();
             assert_eq!(rng.next_u32_calls, bits.div_ceil(32));
+        }
+    }
+
+    /// Provide predefined list of `u32`s to the `generate_bits` which outputs bits.
+    /// Reconstruct back the original lits of `u32` from the generator output.
+    #[test]
+    fn bits_generator_output_reconstructs_back_to_u32() {
+        struct PredefinedRng<'a> {
+            next_u32: std::slice::Iter<'a, u32>,
+        }
+        impl<'a> rand_core::RngCore for PredefinedRng<'a> {
+            fn next_u32(&mut self) -> u32 {
+                *self.next_u32.next().unwrap()
+            }
+
+            fn next_u64(&mut self) -> u64 {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+            fn fill_bytes(&mut self, _dest: &mut [u8]) {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+            fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), rand::Error> {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+        }
+
+        let mut rng = rand_dev::DevRng::new();
+        for n in 1..128 {
+            eprintln!("n = {n}");
+            let expected: Vec<u32> =
+                std::iter::repeat_with(|| rand_core::RngCore::next_u32(&mut rng))
+                    .take(n)
+                    .collect();
+            let mut rng = PredefinedRng {
+                next_u32: expected.iter(),
+            };
+
+            let bits: Vec<bool> = super::generate_bits(&mut rng).take(n * 32).collect();
+
+            let actual: Vec<u32> = bits
+                .chunks(32)
+                .map(|actual_u32_bits: &[bool]| {
+                    let mut actual_u32 = 0_u32;
+                    for bit in actual_u32_bits {
+                        actual_u32 <<= 1;
+                        actual_u32 |= u32::from(*bit);
+                    }
+                    actual_u32
+                })
+                .collect();
+            assert_eq!(expected, actual);
         }
     }
 }
