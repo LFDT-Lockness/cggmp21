@@ -82,62 +82,54 @@ impl AbortBlame {
     }
 }
 
-/// Filter returns `true` for every __faulty__ message pair
-pub fn collect_blame<D, P, F>(
+/// Checks every pair of messages of each participant with `verify_fn`. Returns `Err(list)` if at
+/// least one party didn't pass the verification. List contains all failures.
+pub fn collect_blame<D, P, E, F>(
     data_messages: &RoundMsgs<D>,
     proof_messages: &RoundMsgs<P>,
-    mut filter: F,
-) -> Vec<AbortBlame>
+    mut verify_fn: F,
+) -> Result<(), Vec<(AbortBlame, E)>>
 where
-    F: FnMut(PartyIndex, &D, &P) -> bool,
+    F: FnMut(PartyIndex, &D, &P) -> Result<(), E>,
 {
-    data_messages
+    let faulty_parties = data_messages
         .iter_indexed()
         .zip(proof_messages.iter_indexed())
         .filter_map(|((j, data_msg_id, data), (_, proof_msg_id, proof))| {
-            if filter(j, data, proof) {
-                Some(AbortBlame::new(j, data_msg_id, proof_msg_id))
-            } else {
-                None
-            }
+            verify_fn(j, data, proof)
+                .err()
+                .map(|err| (AbortBlame::new(j, data_msg_id, proof_msg_id), err))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    if !faulty_parties.is_empty() {
+        Err(faulty_parties)
+    } else {
+        Ok(())
+    }
 }
 
-/// Filter returns `Some(data)` for every __faulty__ message pair
-pub fn collect_blame_with_data<D, P, T, F>(
-    data_messages: &RoundMsgs<D>,
-    proof_messages: &RoundMsgs<P>,
-    mut filter: F,
-) -> Vec<(AbortBlame, T)>
+/// Checks every message of each participant with `verify_fn`. Returns `Err(list)` if at least one
+/// party didn't pass the verification. List contains all failures.
+pub fn collect_simple_blame<D, E, F>(
+    messages: &RoundMsgs<D>,
+    mut verify_fn: F,
+) -> Result<(), Vec<(AbortBlame, E)>>
 where
-    F: FnMut(PartyIndex, &D, &P) -> Option<T>,
+    F: FnMut(u16, &D) -> Result<(), E>,
 {
-    data_messages
-        .iter_indexed()
-        .zip(proof_messages.iter_indexed())
-        .filter_map(|((j, data_msg_id, data), (_, proof_msg_id, proof))| {
-            filter(j, data, proof).map(|data| (AbortBlame::new(j, data_msg_id, proof_msg_id), data))
-        })
-        .collect()
-}
-
-/// Filter returns `true` for every __faulty__ message. Data and proof are set
-/// to the same message.
-pub fn collect_simple_blame<D, F>(messages: &RoundMsgs<D>, mut filter: F) -> Vec<AbortBlame>
-where
-    F: FnMut(&D) -> bool,
-{
-    messages
+    let faulty_parties = messages
         .iter_indexed()
         .filter_map(|(j, msg_id, data)| {
-            if filter(data) {
-                Some(AbortBlame::new(j, msg_id, msg_id))
-            } else {
-                None
-            }
+            verify_fn(j, data)
+                .err()
+                .map(|err| (AbortBlame::new(j, msg_id, msg_id), err))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    if !faulty_parties.is_empty() {
+        Err(faulty_parties)
+    } else {
+        Ok(())
+    }
 }
 
 /// Iterate peers of i-th party
