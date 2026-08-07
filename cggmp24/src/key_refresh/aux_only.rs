@@ -343,11 +343,11 @@ where
     utils::collect_simple_blame(&decommitments, |j, d| {
         π_prm::verify::<{ crate::security_level::M }, D>(
             &unambiguous::ProofPrm { sid, prover: j },
-                π_prm::Data {
-                    N: &d.hat_N,
-                    s: &d.s,
-                    t: &d.t,
-                },
+            π_prm::Data {
+                N: &d.hat_N,
+                s: &d.s,
+                t: &d.t,
+            },
             &d.params_proof,
         )
     })
