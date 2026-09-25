@@ -1,5 +1,8 @@
 name: Check README
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     branches: [ "**" ]
@@ -12,9 +15,9 @@ jobs:
   check_readme:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
     - name: Install cargo-hakari
-      uses: baptiste0928/cargo-install@v1
+      uses: baptiste0928/cargo-install@77fc781ff2a66b362d815793ec7bd69b50d0e549 #v1
       with:
         crate: cargo-rdme
     - name: Check that readme matches lib.rs
@@ -22,12 +25,6 @@ jobs:
         cp README.md README-copy.md
         make readme
         diff README.md README-copy.md
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 20
-        cache: 'npm'
-    - name: Install toc-markdown
-      run: npm install -g markdown-toc
     - name: Check that table of contents matches docs/toc-cggmp24.md
       run: |
         cp docs/toc-cggmp24.md docs/toc-cggmp24-copy.md

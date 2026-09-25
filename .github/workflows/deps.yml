@@ -1,5 +1,8 @@
 name: Deps tracker
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     branches: [ "**" ]
@@ -19,11 +22,11 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
       with:
         path: base_branch
         ref: ${{ github.base_ref }}
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
       with:
         path: pr_branch
     - name: Retrieve base branch deps
@@ -53,7 +56,7 @@ jobs:
           | sed -e '/ALL_DEPS_DIFF/{r all-deps-diff' -e 'd}' \
           > pr-comment
     - name: Publish PR comment
-      uses: marocchino/sticky-pull-request-comment@v2
+      uses: marocchino/sticky-pull-request-comment@0ea0beb66eb9baf113663a64ec522f60e49231c0 #v3.0.4
       with:
         header: deps-diff
         path: pr-comment

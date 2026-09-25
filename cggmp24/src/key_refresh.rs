@@ -125,7 +125,7 @@ where
         R: RngCore + CryptoRng,
         M: Mpc<ProtocolMessage = aux_only::Msg<D, L>>,
         L: SecurityLevel,
-        D: Digest<OutputSize = digest::typenum::U32> + Clone + 'static,
+        D: Digest + Clone + 'static,
     {
         aux_only::run_aux_gen(
             self.i,
@@ -245,6 +245,10 @@ enum Bug {
     BuildMultiexpTables(#[source] crate::key_share::InvalidKeyShare),
     #[error("generate pedersen params")]
     GenPedersen(#[source] utils::GenPedersenError),
+    #[error("own modulus N is not positive")]
+    NegativeModulus,
+    #[error("build CRT for N=p*q")]
+    BuildNCrt,
 }
 
 /// Error indicating that protocol was aborted by malicious party

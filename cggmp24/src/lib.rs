@@ -2,6 +2,7 @@
 //! [![Docs](https://docs.rs/cggmp24/badge.svg)](https://docs.rs/cggmp24)
 //! [![Crates io](https://img.shields.io/crates/v/cggmp24.svg)](https://crates.io/crates/cggmp24)
 //! [![Discord](https://img.shields.io/discord/905194001349627914?logo=discord&logoColor=ffffff&label=Discord)][in Discord]
+//! [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/LFDT-Lockness/cggmp21/badge)](https://scorecard.dev/viewer/?uri=github.com/LFDT-Lockness/cggmp21)
 //!
 //! # Threshold ECDSA based on [CGGMP24] paper
 //!
@@ -281,7 +282,7 @@
 //! ```toml
 //! cggmp24 = { version = "0.7", default-features = false, features = ["no_std", "backend-num-bigint"] }
 //! cggmp24-keygen = { version = "0.7", default-features = false }
-//! key-share = { version = "0.6", default-features = false }
+//! key-share = { version = "0.7", default-features = false }
 //! ```
 //!
 //! ## Differences between the implementation and CGGMP24
@@ -295,7 +296,7 @@
 //! they are all documented in [the spec].
 //!
 //! [CGGMP24]: https://ia.cr/2021/060
-//! [the spec]: https://lfdt-lockness.github.io/cggmp24/cggmp24-spec.pdf
+//! [the spec]: https://lfdt-lockness.github.io/cggmp21/cggmp24-spec.pdf
 //! [security guidelines]: #security-guidelines
 //! [slip10]: https://github.com/satoshilabs/slips/blob/master/slip-0010.md
 //! [bip32]: https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki
@@ -311,7 +312,7 @@
 //! ## Join us in Discord!
 //! Feel free to reach out to us [in Discord]!
 //!
-//! [in Discord]: https://discordapp.com/channels/905194001349627914/1285268686147424388
+//! [in Discord]: https://discord.com/invite/hyperledger
 
 #![allow(
     non_snake_case,
