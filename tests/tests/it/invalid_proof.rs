@@ -127,17 +127,13 @@ where
     }
 }
 
-cggmp24_tests::test_suite! {
-    test: invalid_proof_detected_in_signing,
-    generics: all_curves,
-    suites: { test: () },
-}
-fn invalid_proof_detected_in_signing<E>()
-where
-    E: generic_ec::Curve + cggmp24_tests::CurveParams,
-    cggmp24_tests::PrecomputedKeyShares: cggmp24_tests::HasAuxOfLevel<E::SecurityLevel>,
-    generic_ec::Point<E>: generic_ec::coords::HasAffineX<E>,
-{
+#[test]
+fn invalid_proof_detected_in_signing() {
+    // There's no branching on the choice of curve, so we can run this test on one curve only
+    use generic_ec::curves::secp256k1::E;
+
+    use cggmp24_tests::CurveParams;
+
     let mut rng = rand_dev::DevRng::new();
 
     let shares = cggmp24_tests::cached::SHARES.get_shares::<E>(Some(3), 5, true);
@@ -149,268 +145,438 @@ where
 
     let mut message_to_sign = [0; 100];
     rand::RngCore::fill_bytes(&mut rng, &mut message_to_sign);
-    let message_to_sign = cggmp24::DataToSign::digest::<E::Digest>(&message_to_sign);
+    let message_to_sign =
+        cggmp24::DataToSign::digest::<<E as CurveParams>::Digest>(&message_to_sign);
 
-    // We poison i-th message sent by party 0
-    let mut i = 0;
-    // In each message, there are `n` ZK proofs. We try poisoning each j in 0..n
-    let mut j = 0;
+    // same party uses the same source of randomness across all simulations
+    let rng = (0..3).map(|_| rng.fork()).collect::<Vec<_>>();
 
-    loop {
-        eprintln!();
-        eprintln!("--------------------");
-        eprintln!("Message poisoning in round {i} via deviation {j}");
-        eprintln!();
-        // Each execution has the same source of randomness
-        let mut rng = rng.clone();
-
-        let mut expected_errors = None;
-        let mut sim = round_based::sim::Simulation::empty();
-
-        // Add malicious party
-        let mut deviated_in_round = futures::channel::oneshot::channel();
-        let party = round_based::state_machine::wrap_protocol(|party| {
-            let mut rng = rng.fork();
-            let party = divert_from_protocol(
-                party,
-                |msg| {
-                    let (variations, errors): (Vec<_>, Vec<_>) =
-                        poison_proof_in_signing_msg(msg).into_iter().unzip();
-                    expected_errors = Some(errors);
-                    variations
-                },
-                i,
-                j,
-                deviated_in_round.0,
-            );
-            let key_share = shares[0].clone();
-            async move {
-                let _guard = ProtocolFinishedGuard(0);
-                cggmp24::signing(eid, 0, &parties_indexes_at_keygen, &key_share)
+    sim_malicious_behavior::simulate_malicious_behavior(
+        |i| {
+            let mut rng = rng[usize::from(i)].clone();
+            let key_share = &shares[usize::from(i)];
+            round_based::state_machine::wrap_protocol(move |party| async move {
+                cggmp24::signing(eid, i, &parties_indexes_at_keygen, &key_share)
                     .enforce_reliable_broadcast(false)
                     .set_progress_tracer(
-                        &mut cggmp24::progress::Stderr::new().with_prefix("malicious"),
+                        &mut cggmp24::progress::Stderr::new().with_prefix(format!("Party {i}")),
                     )
                     .sign(&mut rng, party, &message_to_sign)
                     .await
-            }
-        });
-        let party = WithStderr {
-            inner: party,
-            prefix: Some("malicious: ".to_owned()),
-        };
-        sim.add_party(party);
-
-        // Add honest parties
-        for i in 1..=2 {
-            let party = round_based::state_machine::wrap_protocol(|party| {
-                let mut rng = rng.fork();
-                let key_share = shares[usize::from(i)].clone();
-                async move {
-                    let _guard = ProtocolFinishedGuard(i);
-                    cggmp24::signing(eid, i, &parties_indexes_at_keygen, &key_share)
-                        .enforce_reliable_broadcast(false)
-                        .set_progress_tracer(
-                            &mut cggmp24::progress::Stderr::new()
-                                .with_prefix(format!("honest {i}")),
-                        )
-                        .sign(&mut rng, party, &message_to_sign)
-                        .await
-                }
-            });
-            let party = WithStderr {
-                inner: party,
-                prefix: Some(format!("party {i}: ")),
-            };
-            sim.add_party(party);
-        }
-
-        let results = sim.run().unwrap().into_vec();
-        let (actual_i, possible_deviations) = match deviated_in_round.1.try_recv() {
-            Ok(Some(x)) => x,
-            Err(_) => {
-                // no more deviations left to try
-                return;
-            }
-            Ok(None) => unreachable!(),
-        };
-
-        let results = results[1..]
-            .iter()
-            .map(|r| format!("{r:?}"))
-            .collect::<Vec<_>>();
-        let expected_results = &expected_errors.unwrap()[j];
-
-        eprintln!(
-            "Malicious party deviated in round {actual_i}, via deviation {j} (possible \
-            deviations {possible_deviations})"
-        );
-        eprintln!("{results:?}");
-
-        assert_eq!(
-            results, *expected_results,
-            "protocol output is different from what was expected"
-        );
-
-        i = actual_i;
-        if j + 1 < possible_deviations {
-            j += 1
-        } else {
-            i += 1;
-            j = 0;
-        }
-    }
+            })
+        },
+        3,
+        poison_proof_in_signing_msg,
+    );
 }
 
-/// Simulates malicious party that behaves exactly like honest party except that it sends
-/// a corrupted message in one particular round.
-///
-/// Wraps `party` that honestly executes the protocol. At round `k` such that `k >= round_i`
-/// and `!deviate(msg_from_round_k).is_empty()` (so that `deviate` function returns at least
-/// one deviation option for that round), replaces the message sent by honest party with
-/// `deviate(msg_from_round_k)[deviation_index]`.
-///
-/// When message has been replaces, fires `deviated_in_round.send((k, deviate(msg_from_round_k).len()))`.
-fn divert_from_protocol<M>(
-    party: M,
-    mut deviate: impl FnMut(M::ProtocolMessage) -> Vec<M::ProtocolMessage>,
-    mut round_i: usize,
-    deviation_index: usize,
-    deviated_in_round: futures::channel::oneshot::Sender<(usize, usize)>,
-) -> impl round_based::Mpc<ProtocolMessage = M::ProtocolMessage, ReceiveError = SimStopped>
-where
-    M: round_based::Mpc<ReceiveError = std::convert::Infallible>,
-    M::ProtocolMessage: Clone + round_based::ProtocolMessage,
-{
-    let party = party.into_party();
-    party.map_delivery(move |delivery| {
-        use futures::{SinkExt, StreamExt};
-        use round_based::{Delivery, ProtocolMessage};
+/// This module is to be moved into `round_based`
+mod sim_malicious_behavior {
+    /// Runs multiple simulations of the protocol execution with one of parties behaving exactly
+    /// like an honest party except that it sends a corrupted message in one particular round.
+    /// Asserts that honest parties terminate with exact expected outcome.
+    ///
+    /// ## Inputs
+    /// Accepts `party` that is used to construct an honest participant of the protocol, amount of
+    /// parties `parties_n`, and `deviate` function.
+    ///
+    /// Deviate function accepts a protocol message, and returns different variats of corrupting
+    /// that message and, per each variant, a list of outcomes (converted to string via
+    /// [`std::fmt::Debug`]) which honest parties are expected to output if they receive that
+    /// message. Typically, we want to corrupt ZK proofs to test that parties abort if invalid proof
+    /// is received; since each message may contain multiple ZK proofs, multiple corruption variants
+    /// are supported. Deviate function may return no corruption variants (an empty list), then this
+    /// message is exluded from the tests and it is never corrupted.
+    ///
+    /// Deviate function must return lists of the same length for all messages from the same round.
+    /// Otherwise, the simulation will panic. Deviate function may (and is expected to) return lists
+    /// of different lengths for messages from different rounds.
+    ///
+    /// ## Simulation
+    /// First, a normal protocol execution is carried out without any malicious behavior. In this
+    /// phase, simulation learns the structure of the rounds. Deviate function is called on each
+    /// message of each round to learn how many possible deviations there are.
+    ///
+    /// Then, we run a simulation per each round `i`, such that `deviate(msg_from_round_i)` returns
+    /// non-empty list of deviations (of length `deviate(msg_from_round_i).len() == k`), and per
+    /// each deviation `j` in `0..k`.
+    ///
+    /// In that simulation, party with index 0 is malicious, and other parties `1..parties_n` are honest.
+    /// Malicious party behaves exactly like an honest one, except that in round `i`, instead of sending
+    /// `honest_msg`, it sends `deviate(honest_msg)[j].0`.
+    ///
+    /// Each honest party `y in 1..parties_n` must detect abort in the next round (before receiving
+    /// messages from round `i+1`) and output `result[y]`. We assert that `format!("{:?}",
+    /// result[y]) == deviate(honest_msg)[j].1[y-1]`.
+    pub fn simulate_malicious_behavior<S, T, E>(
+        mut party: impl FnMut(u16) -> S,
+        parties_n: u16,
+        deviate: impl Fn(S::Msg) -> Vec<(S::Msg, Vec<&'static str>)>,
+    ) where
+        S: round_based::state_machine::StateMachine<Output = Result<T, E>>,
+        S::Msg: round_based::ProtocolMessage + Clone + 'static,
+        T: std::fmt::Debug,
+        E: std::fmt::Debug,
+    {
+        use round_based::ProtocolMessage;
 
-        let (incomings, outgoings) = delivery.split();
-        let mut deviated_in_round = Some(deviated_in_round);
+        assert!(
+            parties_n >= 2,
+            "there must be at least 2 parties in the protocol simulation, provided \
+            parties_n={parties_n}"
+        );
 
-        // Incomings channel get notified when deviation happened. After this,
-        // reading from channel results into an error.
-        let (deviated_tx, deviated_rx) = futures::channel::oneshot::channel();
-        let mut deviated_tx = Some(deviated_tx);
+        // First, we run a simulation without malicious party.
+        // We inspect all messages sent be party 0, and we keep track of how many deviations there
+        // are available per each round, and the expected outcomes per each deviation
+        let mut deviations_available =
+            std::collections::BTreeMap::<u16, Vec<Vec<&'static str>>>::new();
+        let mut sim = round_based::sim::Simulation::empty();
 
-        let outgoings = outgoings.with(
-            move |mut outgoing: round_based::Outgoing<M::ProtocolMessage>| {
-                if usize::from(outgoing.msg.round()) == round_i {
-                    // this is the message that we need to poison
-                    let variants = deviate(outgoing.msg.clone());
-                    if variants.is_empty() {
+        let party0 = party(0);
+        let party0 = InspectOutgoingMsg {
+            inner: party0,
+            f: |outgoing: &round_based::Outgoing<S::Msg>| {
+                let round_i = outgoing.msg.round();
+                let deviations = deviate(outgoing.msg.clone());
+                let expected_outcomes: Vec<Vec<&'static str>> = deviations
+                    .into_iter()
+                    .map(|(_, outcomes)| outcomes)
+                    .collect();
+                match deviations_available.entry(round_i) {
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert_entry(expected_outcomes);
+                    }
+                    std::collections::btree_map::Entry::Occupied(e) => {
                         assert_eq!(
-                            deviation_index, 0,
-                            "deviate function returns lists of different length in different calls"
+                            *e.get(),
+                            expected_outcomes,
+                            "`deviate` returned lists of different lengths (or different expected \
+                            outcomes) for messages of the same round"
                         );
-                        // there's no deviation possible in this round (e.g. no ZK proof), we proceed
-                        // to the next round
-                        round_i += 1;
-                        return std::future::ready(Ok::<_, M::SendError>(outgoing));
                     }
-                    eprintln!("malicious party deviated in round {round_i} via deviation {deviation_index} ({} variants)", variants.len());
-                    if let Some(deviated_in_round) = deviated_in_round.take() {
-                        deviated_in_round.send((round_i, variants.len())).unwrap();
-                    }
-                    if let Some(deviated_tx) = deviated_tx.take() {
-                        let _ = deviated_tx.send(());
-                    }
-                    let poisoned_msg = variants.get(deviation_index).expect(
-                        "deviate function returns lists of different length in different calls",
-                    );
-                    outgoing.msg = poisoned_msg.clone();
-                    std::future::ready(Ok(outgoing))
-                } else {
-                    std::future::ready(Ok(outgoing))
                 }
             },
-        );
+        };
+        let party0 = WithStderr {
+            inner: party0,
+            prefix: Some("Party 0: ".to_owned()),
+        };
+        sim.add_party(party0);
 
-        let incomings = incomings.map(|x| x.map_err(|e| -> SimStopped { match e {} }));
-        let sim_stopped = futures::stream::once(Box::pin(async {
-            let res = deviated_rx.await;
-            eprintln!("deviated_rx fired {res:?}");
-            Err(SimStopped)
-        }));
-        let incomings = futures::stream::select(incomings, sim_stopped);
+        // Add the rest of parties as they are
+        for i in 1..parties_n {
+            sim.add_party(WithStderr {
+                inner: party(i),
+                prefix: Some(format!("Party {i}: ")),
+            });
+        }
 
-        (incomings, outgoings)
-    })
-}
+        eprintln!("---------------------------");
+        eprintln!("First simulation without malicious party");
+        eprintln!();
+        sim.run()
+            .expect("simulation without malicious party failed")
+            .expect_ok();
 
-#[derive(Debug, thiserror::Error)]
-#[error("simulation stopped")]
-struct SimStopped;
+        eprintln!();
+        eprintln!("Execution succeeded; structure of rounds:");
+        for (round_i, expected_outcomes_per_deviation) in &deviations_available {
+            eprintln!(
+                "- Round {round_i}: {} possible deviation(s)",
+                expected_outcomes_per_deviation.len()
+            )
+        }
 
-struct ProtocolFinishedGuard(u16);
-impl Drop for ProtocolFinishedGuard {
-    fn drop(&mut self) {
-        eprintln!("party {} finished", self.0);
-    }
-}
+        // Now, simulate protocol execution with party 0 being malicious. In each simulation,
+        // malicious party behaves exactly like an honest, except that in `round_i`, instead
+        // of sending `honest_msg`, it sends `deviate(honest_msg)[j]`
+        for (round_i, deviations_possible_in_round) in deviations_available {
+            for (j, expected_outcomes) in (0..).zip(&deviations_possible_in_round) {
+                let mut sim = round_based::sim::Simulation::empty();
 
-struct WithStderr<S> {
-    inner: S,
-    prefix: Option<String>,
-}
-impl<S> round_based::state_machine::StateMachine for WithStderr<S>
-where
-    S: round_based::state_machine::StateMachine,
-    S::Msg: round_based::ProtocolMessage,
-    S::Output: std::fmt::Debug,
-{
-    type Output = S::Output;
-    type Msg = S::Msg;
+                // Add malicious party
+                let malicious_party = MaliciousParty {
+                    honest_party: party(0),
+                    deviate: |msg| deviate(msg).into_iter().map(|(x, _)| x).collect(),
+                    round_i,
+                    deviation_index: j,
+                    deviated: false,
+                };
+                let malicious_party = WithStderr {
+                    inner: malicious_party,
+                    prefix: Some("Party 0: ".to_owned()),
+                };
+                sim.add_party(malicious_party);
 
-    fn proceed(&mut self) -> round_based::state_machine::ProceedResult<Self::Output, Self::Msg> {
-        use round_based::ProtocolMessage;
+                // Add honest parties
+                for i in 1..parties_n {
+                    let party = party(i);
+                    let party = MapOutput {
+                        inner: party,
+                        f: |res: Result<T, E>| res.map_err(ProtocolError::Inner),
+                    };
+                    let party = WithStderr {
+                        inner: party,
+                        prefix: Some(format!("Party {i}: ")),
+                    };
+                    sim.add_party(party);
+                }
 
-        let prefix = self.prefix.as_deref().unwrap_or_default();
-        let res = self.inner.proceed();
-        match &res {
-            round_based::state_machine::ProceedResult::SendMsg(outgoing) => {
+                eprintln!();
+                eprintln!("---------------------------");
                 eprintln!(
-                    "{prefix}sends msg in round {} to {:?}",
-                    outgoing.msg.round(),
-                    outgoing.recipient
+                    "Simulate malicious party sending corrupted message at round {round_i} via \
+                    deviation j={j} (out of {} possible deviations)",
+                    deviations_possible_in_round.len()
+                );
+                // Run simulation
+                let mut results = sim.run().expect("simulation failed").into_vec();
+                // Output of malicious party is not interesting to us
+                let _ = results.remove(0);
+                let results: Vec<String> = results
+                    .into_iter()
+                    // No honest party can return `SimStopped` error by construction
+                    .map(|res| match res {
+                        Ok(x) => Ok(x),
+                        Err(ProtocolError::Inner(e)) => Err(e),
+                        Err(ProtocolError::SimStopped) => {
+                            unreachable!("unreachable by construction")
+                        }
+                    })
+                    // Stringify the output
+                    .map(|res| format!("{res:?}"))
+                    .collect();
+
+                eprintln!("Simulation finished, parties output: {results:?}");
+
+                // Assert that output of honest parties matches expectations
+                assert_eq!(
+                    results, *expected_outcomes,
+                    "output of honest parties did not match the expected ones"
                 );
             }
-            round_based::state_machine::ProceedResult::NeedsOneMoreMessage => {
-                eprintln!("{prefix}needs one more message");
-            }
-            round_based::state_machine::ProceedResult::Output(out) => {
-                eprintln!("{prefix}finished: {out:?}")
-            }
-            round_based::state_machine::ProceedResult::Yielded => {
-                // no matter...
-            }
-            round_based::state_machine::ProceedResult::Error(execution_error) => {
-                eprintln!("{prefix}execution error: {execution_error:?}");
-            }
         }
-        res
     }
 
-    fn received_msg(
-        &mut self,
-        msg: round_based::Incoming<Self::Msg>,
-    ) -> Result<(), round_based::Incoming<Self::Msg>> {
-        use round_based::ProtocolMessage;
+    struct MaliciousParty<H, F> {
+        honest_party: H,
+        deviate: F,
+        round_i: u16,
+        deviation_index: usize,
+        deviated: bool,
+    }
+    impl<H, F, T, E> round_based::state_machine::StateMachine for MaliciousParty<H, F>
+    where
+        H: round_based::state_machine::StateMachine<Output = Result<T, E>>,
+        H::Msg: round_based::ProtocolMessage,
+        F: Fn(H::Msg) -> Vec<H::Msg>,
+    {
+        type Output = Result<T, ProtocolError<E>>;
+        type Msg = H::Msg;
 
-        let prefix = self.prefix.as_deref().unwrap_or_default();
-        let sender = msg.sender;
-        let round = msg.msg.round();
+        fn proceed(
+            &mut self,
+        ) -> round_based::state_machine::ProceedResult<Self::Output, Self::Msg> {
+            use round_based::state_machine::ProceedResult;
+            use round_based::ProtocolMessage;
 
-        let res = self.inner.received_msg(msg);
-        if res.is_ok() {
-            eprintln!("{prefix}received msg in round {round} from party {sender}",);
-        } else {
-            eprintln!(
+            match self.honest_party.proceed() {
+                ProceedResult::SendMsg(mut outgoing) => {
+                    if outgoing.msg.round() == self.round_i {
+                        outgoing.msg =
+                            (self.deviate)(outgoing.msg).swap_remove(self.deviation_index);
+                        self.deviated = true;
+                    }
+                    ProceedResult::SendMsg(outgoing)
+                }
+                ProceedResult::NeedsOneMoreMessage => {
+                    if self.deviated {
+                        ProceedResult::Output(Err(ProtocolError::SimStopped))
+                    } else {
+                        ProceedResult::NeedsOneMoreMessage
+                    }
+                }
+                ProceedResult::Output(res) => {
+                    ProceedResult::Output(res.map_err(ProtocolError::Inner))
+                }
+                ProceedResult::Yielded => ProceedResult::Yielded,
+                ProceedResult::Error(e) => ProceedResult::Error(e),
+            }
+        }
+        fn received_msg(
+            &mut self,
+            msg: round_based::Incoming<Self::Msg>,
+        ) -> Result<(), round_based::Incoming<Self::Msg>> {
+            self.honest_party.received_msg(msg)
+        }
+    }
+    #[derive(Debug, thiserror::Error)]
+    enum ProtocolError<E> {
+        #[error(transparent)]
+        Inner(E),
+        #[error("simulation stopped")]
+        SimStopped,
+    }
+
+    struct InspectOutgoingMsg<S, F> {
+        inner: S,
+        f: F,
+    }
+    impl<S, F> round_based::state_machine::StateMachine for InspectOutgoingMsg<S, F>
+    where
+        S: round_based::state_machine::StateMachine,
+        F: FnMut(&round_based::Outgoing<S::Msg>),
+    {
+        type Output = S::Output;
+        type Msg = S::Msg;
+
+        fn proceed(
+            &mut self,
+        ) -> round_based::state_machine::ProceedResult<Self::Output, Self::Msg> {
+            use round_based::state_machine::ProceedResult;
+            match self.inner.proceed() {
+                ProceedResult::SendMsg(outgoing) => {
+                    (self.f)(&outgoing);
+                    ProceedResult::SendMsg(outgoing)
+                }
+                x => x,
+            }
+        }
+        fn received_msg(
+            &mut self,
+            msg: round_based::Incoming<Self::Msg>,
+        ) -> Result<(), round_based::Incoming<Self::Msg>> {
+            self.inner.received_msg(msg)
+        }
+    }
+
+    #[expect(dead_code)] // TODO: move to round_based
+    struct MapOutgoingMsg<S, F> {
+        inner: S,
+        f: F,
+    }
+    impl<S, F> round_based::state_machine::StateMachine for MapOutgoingMsg<S, F>
+    where
+        S: round_based::state_machine::StateMachine,
+        F: FnMut(round_based::Outgoing<S::Msg>) -> round_based::Outgoing<S::Msg>,
+    {
+        type Output = S::Output;
+        type Msg = S::Msg;
+
+        fn proceed(
+            &mut self,
+        ) -> round_based::state_machine::ProceedResult<Self::Output, Self::Msg> {
+            use round_based::state_machine::ProceedResult;
+            match self.inner.proceed() {
+                ProceedResult::SendMsg(outgoing) => ProceedResult::SendMsg((self.f)(outgoing)),
+                x => x,
+            }
+        }
+        fn received_msg(
+            &mut self,
+            msg: round_based::Incoming<Self::Msg>,
+        ) -> Result<(), round_based::Incoming<Self::Msg>> {
+            self.inner.received_msg(msg)
+        }
+    }
+
+    struct MapOutput<S, F> {
+        inner: S,
+        f: F,
+    }
+    impl<S, F, O> round_based::state_machine::StateMachine for MapOutput<S, F>
+    where
+        S: round_based::state_machine::StateMachine,
+        F: FnMut(S::Output) -> O,
+    {
+        type Output = O;
+        type Msg = S::Msg;
+
+        fn proceed(
+            &mut self,
+        ) -> round_based::state_machine::ProceedResult<Self::Output, Self::Msg> {
+            use round_based::state_machine::ProceedResult;
+
+            match self.inner.proceed() {
+                ProceedResult::Output(out) => ProceedResult::Output((self.f)(out)),
+                ProceedResult::SendMsg(outgoing) => ProceedResult::SendMsg(outgoing),
+                ProceedResult::NeedsOneMoreMessage => ProceedResult::NeedsOneMoreMessage,
+                ProceedResult::Yielded => ProceedResult::Yielded,
+                ProceedResult::Error(execution_error) => ProceedResult::Error(execution_error),
+            }
+        }
+        fn received_msg(
+            &mut self,
+            msg: round_based::Incoming<Self::Msg>,
+        ) -> Result<(), round_based::Incoming<Self::Msg>> {
+            self.inner.received_msg(msg)
+        }
+    }
+
+    struct WithStderr<S> {
+        inner: S,
+        prefix: Option<String>,
+    }
+    impl<S> round_based::state_machine::StateMachine for WithStderr<S>
+    where
+        S: round_based::state_machine::StateMachine,
+        S::Msg: round_based::ProtocolMessage,
+        S::Output: std::fmt::Debug,
+    {
+        type Output = S::Output;
+        type Msg = S::Msg;
+
+        fn proceed(
+            &mut self,
+        ) -> round_based::state_machine::ProceedResult<Self::Output, Self::Msg> {
+            use round_based::ProtocolMessage;
+
+            let prefix = self.prefix.as_deref().unwrap_or_default();
+            let res = self.inner.proceed();
+            match &res {
+                round_based::state_machine::ProceedResult::SendMsg(outgoing) => {
+                    eprintln!(
+                        "{prefix}sends msg in round {} to {:?}",
+                        outgoing.msg.round(),
+                        outgoing.recipient
+                    );
+                }
+                round_based::state_machine::ProceedResult::NeedsOneMoreMessage => {
+                    eprintln!("{prefix}needs one more message");
+                }
+                round_based::state_machine::ProceedResult::Output(out) => {
+                    eprintln!("{prefix}finished: {out:?}")
+                }
+                round_based::state_machine::ProceedResult::Yielded => {
+                    // no matter...
+                }
+                round_based::state_machine::ProceedResult::Error(execution_error) => {
+                    eprintln!("{prefix}execution error: {execution_error:?}");
+                }
+            }
+            res
+        }
+
+        fn received_msg(
+            &mut self,
+            msg: round_based::Incoming<Self::Msg>,
+        ) -> Result<(), round_based::Incoming<Self::Msg>> {
+            use round_based::ProtocolMessage;
+
+            let prefix = self.prefix.as_deref().unwrap_or_default();
+            let sender = msg.sender;
+            let round = msg.msg.round();
+
+            let res = self.inner.received_msg(msg);
+            if res.is_ok() {
+                eprintln!("{prefix}received msg in round {round} from party {sender}",);
+            } else {
+                eprintln!(
                 "{prefix}received msg in round {round} from party {sender}, but state machine rejected it",
             );
+            }
+            res
         }
-        res
     }
 }
