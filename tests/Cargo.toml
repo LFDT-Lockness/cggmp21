@@ -44,6 +44,8 @@ starknet-providers = { version = "0.6" }
 starknet-signers = { version = "0.4" }
 url = "2.4"
 
+thiserror.workspace = true
+
 [dev-dependencies]
 criterion = "0.5"
 

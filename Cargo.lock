@@ -373,6 +373,7 @@ dependencies = [
  "starknet-crypto",
  "starknet-providers",
  "starknet-signers",
+ "thiserror 1.0.48",
  "url",
 ]
 
