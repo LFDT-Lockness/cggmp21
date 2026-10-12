@@ -1,6 +1,450 @@
 //! In these tests, we simulate an adversary sending ZK proofs that do not pass the verification
 //! and assert that other parties detect it and return expected error.
 
+fn poison_proof_in_threshold_keygen_msg<E, L, D>(
+    msg: cggmp24::keygen::ThresholdMsg<E, L, D>,
+) -> Vec<(cggmp24::keygen::ThresholdMsg<E, L, D>, Vec<&'static str>)>
+where
+    E: generic_ec::Curve,
+    L: cggmp24::security_level::SecurityLevel,
+    D: digest::Digest,
+{
+    match msg {
+        cggmp24::keygen::ThresholdMsg::Round1(_msg) => {
+            // there are no ZK proofs in this message
+            vec![]
+        }
+        cggmp24::keygen::ThresholdMsg::Round2Broad(mut msg) => vec![{
+            msg.decommit.as_mut()[0] ^= 1;
+            let errors = vec![
+                "Err(KeygenError(Aborted(InvalidDecommitment([\
+                    AbortBlame { faulty_party: 0, data_message: 0, proof_message: 28 }\
+                ]))))",
+                "Err(KeygenError(Aborted(InvalidDecommitment([\
+                    AbortBlame { faulty_party: 0, data_message: 1, proof_message: 29 }\
+                ]))))",
+                "Err(KeygenError(Aborted(InvalidDecommitment([\
+                    AbortBlame { faulty_party: 0, data_message: 2, proof_message: 30 }\
+                ]))))",
+                "Err(KeygenError(Aborted(InvalidDecommitment([\
+                    AbortBlame { faulty_party: 0, data_message: 3, proof_message: 31 }\
+                ]))))",
+            ];
+            (cggmp24::keygen::ThresholdMsg::Round2Broad(msg), errors)
+        }],
+        cggmp24::keygen::ThresholdMsg::Round2Uni(_msg) => {
+            // there are no ZK proofs in this message
+            vec![]
+        }
+        cggmp24::keygen::ThresholdMsg::Round3(mut msg) => vec![{
+            msg.sch_proof.0 += generic_ec::Scalar::one();
+            let errors = vec![
+                "Err(KeygenError(Aborted(InvalidSchnorrProof([\
+                    AbortBlame { faulty_party: 0, data_message: 28, proof_message: 68 }\
+                ]))))",
+                "Err(KeygenError(Aborted(InvalidSchnorrProof([\
+                    AbortBlame { faulty_party: 0, data_message: 29, proof_message: 69 }\
+                ]))))",
+                "Err(KeygenError(Aborted(InvalidSchnorrProof([\
+                    AbortBlame { faulty_party: 0, data_message: 30, proof_message: 70 }\
+                ]))))",
+                "Err(KeygenError(Aborted(InvalidSchnorrProof([\
+                    AbortBlame { faulty_party: 0, data_message: 31, proof_message: 71 }\
+                ]))))",
+            ];
+            (cggmp24::keygen::ThresholdMsg::Round3(msg), errors)
+        }],
+        cggmp24::keygen::ThresholdMsg::ReliabilityCheck(_msg) => unreachable!(),
+    }
+}
+
+#[test]
+fn invalid_proof_detected_in_threshold_keygen() {
+    // There's no branching on the choice of curve, so we can run this test on one curve only
+    use generic_ec::curves::secp256k1::E;
+
+    let mut rng = rand_dev::DevRng::new();
+
+    let eid: [u8; 32] = rand::Rng::gen(&mut rng);
+    let eid = cggmp24::ExecutionId::new(&eid);
+
+    // same party uses the same source of randomness across all simulations
+    let rng = (0..5).map(|_| rng.fork()).collect::<Vec<_>>();
+
+    sim_malicious_behavior::simulate_malicious_behavior(
+        |i| {
+            let mut rng = rng[usize::from(i)].clone();
+            round_based::state_machine::wrap_protocol(move |party| async move {
+                cggmp24::keygen::<E>(eid, i, 5)
+                    .set_threshold(3)
+                    .enforce_reliable_broadcast(false)
+                    .set_progress_tracer(
+                        &mut cggmp24::progress::Stderr::new().with_prefix(format!("Party {i}")),
+                    )
+                    .start(&mut rng, party)
+                    .await
+                    .map(|_key_share| {
+                        // key_share doesn't implement Debug that is needed by
+                        // sim_malicious_behavior, we erase it as it's not important in this test
+                        ()
+                    })
+            })
+        },
+        5,
+        poison_proof_in_threshold_keygen_msg,
+    );
+}
+
+fn poison_proof_in_nonthreshold_keygen_msg<E, L, D>(
+    msg: cggmp24::keygen::NonThresholdMsg<E, L, D>,
+) -> Vec<(cggmp24::keygen::NonThresholdMsg<E, L, D>, Vec<&'static str>)>
+where
+    E: generic_ec::Curve,
+    L: cggmp24::security_level::SecurityLevel,
+    D: digest::Digest,
+{
+    match msg {
+        cggmp24::keygen::NonThresholdMsg::Round1(_msg) => {
+            // there are no ZK proofs in this message
+            vec![]
+        }
+        cggmp24::keygen::NonThresholdMsg::Round2(mut msg) => vec![{
+            msg.decommit.as_mut()[0] ^= 1;
+            let errors = vec![
+                "Err(KeygenError(Aborted(InvalidDecommitment([\
+                    AbortBlame { faulty_party: 0, data_message: 0, proof_message: 8 }\
+                ]))))",
+                "Err(KeygenError(Aborted(InvalidDecommitment([\
+                    AbortBlame { faulty_party: 0, data_message: 1, proof_message: 9 }\
+                ]))))",
+            ];
+            (cggmp24::keygen::NonThresholdMsg::Round2(msg), errors)
+        }],
+        cggmp24::keygen::NonThresholdMsg::Round3(mut msg) => vec![{
+            msg.sch_proof.0 += generic_ec::Scalar::one();
+            let errors = vec![
+                "Err(KeygenError(Aborted(InvalidSchnorrProof([\
+                    AbortBlame { faulty_party: 0, data_message: 8, proof_message: 16 }\
+                ]))))",
+                "Err(KeygenError(Aborted(InvalidSchnorrProof([\
+                    AbortBlame { faulty_party: 0, data_message: 9, proof_message: 17 }\
+                ]))))",
+            ];
+            (cggmp24::keygen::NonThresholdMsg::Round3(msg), errors)
+        }],
+        cggmp24::keygen::NonThresholdMsg::ReliabilityCheck(_msg) => unreachable!(),
+    }
+}
+
+#[test]
+fn invalid_proof_detected_in_nonthreshold_keygen() {
+    // There's no branching on the choice of curve, so we can run this test on one curve only
+    use generic_ec::curves::secp256k1::E;
+
+    let mut rng = rand_dev::DevRng::new();
+
+    let eid: [u8; 32] = rand::Rng::gen(&mut rng);
+    let eid = cggmp24::ExecutionId::new(&eid);
+
+    // same party uses the same source of randomness across all simulations
+    let rng = (0..3).map(|_| rng.fork()).collect::<Vec<_>>();
+
+    sim_malicious_behavior::simulate_malicious_behavior(
+        |i| {
+            let mut rng = rng[usize::from(i)].clone();
+            round_based::state_machine::wrap_protocol(move |party| async move {
+                cggmp24::keygen::<E>(eid, i, 3)
+                    .enforce_reliable_broadcast(false)
+                    .set_progress_tracer(
+                        &mut cggmp24::progress::Stderr::new().with_prefix(format!("Party {i}")),
+                    )
+                    .start(&mut rng, party)
+                    .await
+                    .map(|_key_share| {
+                        // key_share doesn't implement Debug that is needed by
+                        // sim_malicious_behavior, we erase it as it's not important in this test
+                        ()
+                    })
+            })
+        },
+        3,
+        poison_proof_in_nonthreshold_keygen_msg,
+    );
+}
+
+fn poison_proof_in_aux_gen_msg<D, L>(
+    msg: cggmp24::key_refresh::Msg<D, L>,
+) -> Vec<(cggmp24::key_refresh::Msg<D, L>, Vec<&'static str>)>
+where
+    D: digest::Digest,
+    L: cggmp24::security_level::SecurityLevel,
+{
+    match msg {
+        cggmp24::key_refresh::Msg::Round1(_msg) => {
+            // there are no ZK proofs in this message
+            vec![]
+        }
+        cggmp24::key_refresh::Msg::Round2(mut msg) => vec![{
+            // in this round, there are two proofs: decommitment, and params_proof. Poisoning
+            // `params_proof` invalidates the decommitment proof which is validated first, so we
+            // can't check that sending invalid params_proof results into InvalidParamsProof error
+            // (InvalidDecommitment is observed instead).
+            // See `invalid_params_proof_detected_in_aux_gen`  test that checks that the `params_proof`
+            // is validated by honest parties.
+            msg.decommit.as_mut()[0] ^= 1;
+            let errors = vec![
+                "Err(KeyRefreshError(Aborted(InvalidDecommitment([\
+                    (AbortBlame { faulty_party: 0, data_message: 8, proof_message: 0 }, ())\
+                ]))))",
+                "Err(KeyRefreshError(Aborted(InvalidDecommitment([\
+                    (AbortBlame { faulty_party: 0, data_message: 9, proof_message: 1 }, ())\
+                ]))))",
+            ];
+            (cggmp24::key_refresh::Msg::Round2(msg), errors)
+        }],
+        cggmp24::key_refresh::Msg::Round3(msg) => vec![
+            {
+                let mut msg = msg.clone();
+                msg.mod_proof.proof.points[0].a ^= true;
+                let errors = vec![
+                    "Err(KeyRefreshError(Aborted(InvalidModProof([(\
+                        AbortBlame { faulty_party: 0, data_message: 8, proof_message: 16 }, \
+                        InvalidProof(IncorrectFourthRoot)\
+                    )]))))",
+                    "Err(KeyRefreshError(Aborted(InvalidModProof([(\
+                        AbortBlame { faulty_party: 0, data_message: 9, proof_message: 17 }, \
+                        InvalidProof(IncorrectFourthRoot)\
+                    )]))))",
+                ];
+                (cggmp24::key_refresh::Msg::Round3(msg), errors)
+            },
+            {
+                let mut msg = msg;
+                msg.fac_proof.proof.z1 += cggmp24::backend::Integer::one();
+                let errors = vec![
+                    "Err(KeyRefreshError(Aborted(InvalidFacProof([\
+                        (AbortBlame { faulty_party: 0, data_message: 8, proof_message: 16 }, ())\
+                    ]))))",
+                    "Err(KeyRefreshError(Aborted(InvalidFacProof([\
+                        (AbortBlame { faulty_party: 0, data_message: 9, proof_message: 17 }, ())\
+                    ]))))",
+                ];
+                (cggmp24::key_refresh::Msg::Round3(msg), errors)
+            },
+        ],
+        cggmp24::key_refresh::Msg::ReliabilityCheck(_msg) => unreachable!(),
+    }
+}
+
+#[test]
+fn invalid_proof_detected_in_aux_gen() {
+    // There's no branching on the choice of security level, so we can run this test on one security
+    // level only
+    use cggmp24::security_level::SecurityLevel128 as L;
+
+    let mut rng = rand_dev::DevRng::new();
+
+    let primes = cggmp24_tests::cached::PRIMES
+        .iter::<L>()
+        .take(3)
+        .collect::<Vec<_>>();
+
+    let eid: [u8; 32] = rand::Rng::gen(&mut rng);
+    let eid = cggmp24::ExecutionId::new(&eid);
+
+    // same party uses the same source of randomness across all simulations
+    let rng = (0..3).map(|_| rng.fork()).collect::<Vec<_>>();
+
+    sim_malicious_behavior::simulate_malicious_behavior(
+        |i| {
+            let mut rng = rng[usize::from(i)].clone();
+            let primes = primes[usize::from(i)].clone();
+            round_based::state_machine::wrap_protocol(move |party| async move {
+                cggmp24::aux_info_gen(eid, i, 3, primes)
+                    .enforce_reliable_broadcast(false)
+                    .set_progress_tracer(
+                        &mut cggmp24::progress::Stderr::new().with_prefix(format!("Party {i}")),
+                    )
+                    .start(&mut rng, party)
+                    .await
+                    .map(|_key_share| {
+                        // key_share doesn't implement Debug that is needed by
+                        // sim_malicious_behavior, we erase it as it's not important in this test
+                        ()
+                    })
+            })
+        },
+        3,
+        poison_proof_in_aux_gen_msg,
+    );
+}
+
+/// Simulate malicious party that sends invalid `params_proof` in Round2
+///
+/// Since parties send commitment to `params_proof` in Round1, we need to simulate malicious party
+/// manually to compute a different commitment.
+#[test]
+fn invalid_params_proof_detected_in_aux_gen() {
+    // There's no branching on the choice of security level, so we can run this test on one security
+    // level only
+    use cggmp24::security_level::SecurityLevel128 as L;
+
+    let mut rng = rand_dev::DevRng::new();
+
+    let primes = cggmp24_tests::cached::PRIMES
+        .iter::<L>()
+        .take(3)
+        .collect::<Vec<_>>();
+
+    let eid: [u8; 32] = rand::Rng::gen(&mut rng);
+    let eid = cggmp24::ExecutionId::new(&eid);
+
+    // same party uses the same source of randomness across all simulations
+    let rng = (0..3).map(|_| rng.fork()).collect::<Vec<_>>();
+
+    let honest_party = |i| {
+        let mut rng = rng[usize::from(i)].clone();
+        let primes = primes[usize::from(i)].clone();
+        round_based::state_machine::wrap_protocol(move |party| async move {
+            cggmp24::aux_info_gen(eid, i, 3, primes)
+                .enforce_reliable_broadcast(false)
+                .set_progress_tracer(
+                    &mut cggmp24::progress::Stderr::new().with_prefix(format!("Party {i}")),
+                )
+                .start(&mut rng, party)
+                .await
+        })
+    };
+
+    /// Simulated malicious party
+    ///
+    /// Wraps honest party. Takes msg the honest party sends in round2, modifies params_proof,
+    /// computes new commitment, sends it, then sends modified round2 msg, and outputs `None`.
+    struct MaliciousParty<'a, H, L: cggmp24::security_level::SecurityLevel> {
+        eid: cggmp24::ExecutionId<'a>,
+        honest_party: H,
+        modified_round2_msg: Option<cggmp24::key_refresh::msg::MsgRound2<L>>,
+        stopped: bool,
+    }
+    impl<'a, H, D, L> round_based::state_machine::StateMachine for MaliciousParty<'a, H, L>
+    where
+        H: round_based::state_machine::StateMachine<Msg = cggmp24::key_refresh::Msg<D, L>>,
+        D: digest::Digest,
+        L: cggmp24::security_level::SecurityLevel,
+    {
+        type Output = Option<H::Output>;
+        type Msg = cggmp24::key_refresh::Msg<D, L>;
+
+        fn proceed(
+            &mut self,
+        ) -> round_based::state_machine::ProceedResult<Self::Output, Self::Msg> {
+            use round_based::state_machine::ProceedResult;
+
+            // Send a modified round2 msg with poisoned params_proof
+            if let Some(msg) = self.modified_round2_msg.take() {
+                self.stopped = true;
+                return ProceedResult::SendMsg(round_based::Outgoing {
+                    recipient: round_based::MessageDestination::AllParties,
+                    msg: cggmp24::key_refresh::Msg::Round2(msg),
+                });
+            }
+            // once we sent malicious msg in round2, simulation is ended
+            if self.stopped {
+                return ProceedResult::Output(None);
+            }
+            match self.honest_party.proceed() {
+                ProceedResult::SendMsg(outgoing) => {
+                    match outgoing.msg {
+                        cggmp24::key_refresh::Msg::Round1(_msg) => {
+                            // whatever commitment the party sends, we ignore it
+                            self.proceed()
+                        }
+                        cggmp24::key_refresh::Msg::Round2(mut msg) => {
+                            // modify the proof inside of msg
+                            msg.params_proof.zs[0] += cggmp24::backend::Integer::one();
+                            // compute commitment
+                            let commitment = udigest::hash::<D>(
+                                &udigest::inline_struct!("dfns.cggmp24.aux_gen.hash_commitment" {
+                                    sid: self.eid,
+                                    prover: 0_u16,
+                                    decommitment: &msg,
+                                }),
+                            );
+                            // save the modified msg from round 2 to be sent in the next `proceed`
+                            // call
+                            self.modified_round2_msg = Some(msg);
+
+                            // send the modified commitment
+                            ProceedResult::SendMsg(round_based::Outgoing {
+                                recipient: outgoing.recipient,
+                                msg: cggmp24::key_refresh::Msg::Round1(
+                                    cggmp24::key_refresh::msg::MsgRound1 { commitment },
+                                ),
+                            })
+                        }
+                        cggmp24::key_refresh::Msg::Round3(..)
+                        | cggmp24::key_refresh::Msg::ReliabilityCheck(..) => unreachable!(),
+                    }
+                }
+                ProceedResult::NeedsOneMoreMessage => ProceedResult::NeedsOneMoreMessage,
+                ProceedResult::Output(out) => ProceedResult::Output(Some(out)),
+                ProceedResult::Yielded => ProceedResult::Yielded,
+                ProceedResult::Error(err) => ProceedResult::Error(err),
+            }
+        }
+
+        fn received_msg(
+            &mut self,
+            msg: round_based::Incoming<Self::Msg>,
+        ) -> Result<(), round_based::Incoming<Self::Msg>> {
+            self.honest_party.received_msg(msg)
+        }
+    }
+
+    let mut sim = round_based::sim::Simulation::empty();
+
+    // Add the malicious party
+    sim.add_party(MaliciousParty {
+        eid,
+        honest_party: honest_party(0),
+        modified_round2_msg: None,
+        stopped: false,
+    });
+
+    // Add honest parties
+    for i in 1..=2 {
+        use sim_malicious_behavior::StateMachineExt as _;
+        sim.add_party(honest_party(i).map_output(Some));
+    }
+
+    let mut results = sim.run().unwrap().into_vec();
+    results.remove(0);
+    let results = results
+        .into_iter()
+        .map(|x| Option::unwrap(x))
+        .map(|x| {
+            // `AuxInfo` doesn't implement `Debug`. We erase it, as it's not important: protocol
+            // must fail with an error
+            x.map(|_aux_info: cggmp24::key_share::AuxInfo| ())
+        })
+        .map(|x| format!("{x:?}"))
+        .collect::<Vec<_>>();
+    eprintln!("Results: {results:?}");
+    assert_eq!(
+        results,
+        [
+            "Err(KeyRefreshError(Aborted(InvalidPrmProof([(\
+                AbortBlame { faulty_party: 0, data_message: 6, proof_message: 6 }, \
+                InvalidProof\
+            )]))))",
+            "Err(KeyRefreshError(Aborted(InvalidPrmProof([(\
+                AbortBlame { faulty_party: 0, data_message: 7, proof_message: 7 }, \
+                InvalidProof\
+            )]))))"
+        ]
+    );
+}
+
 fn poison_proof_in_signing_msg<E, D>(
     msg: cggmp24::signing::msg::Msg<E, D>,
 ) -> Vec<(cggmp24::signing::msg::Msg<E, D>, Vec<&'static str>)>
@@ -9,7 +453,7 @@ where
     D: digest::Digest,
 {
     match msg {
-        cggmp24::signing::msg::Msg::Round1a(_msg_round1a) => {
+        cggmp24::signing::msg::Msg::Round1a(_msg) => {
             // there's no ZK proofs in this message
             vec![]
         }
@@ -156,7 +600,7 @@ fn invalid_proof_detected_in_signing() {
             let mut rng = rng[usize::from(i)].clone();
             let key_share = &shares[usize::from(i)];
             round_based::state_machine::wrap_protocol(move |party| async move {
-                cggmp24::signing(eid, i, &parties_indexes_at_keygen, &key_share)
+                cggmp24::signing(eid, i, &parties_indexes_at_keygen, key_share)
                     .enforce_reliable_broadcast(false)
                     .set_progress_tracer(
                         &mut cggmp24::progress::Stderr::new().with_prefix(format!("Party {i}")),
@@ -233,31 +677,27 @@ mod sim_malicious_behavior {
             std::collections::BTreeMap::<u16, Vec<Vec<&'static str>>>::new();
         let mut sim = round_based::sim::Simulation::empty();
 
-        let party0 = party(0);
-        let party0 = InspectOutgoingMsg {
-            inner: party0,
-            f: |outgoing: &round_based::Outgoing<S::Msg>| {
-                let round_i = outgoing.msg.round();
-                let deviations = deviate(outgoing.msg.clone());
-                let expected_outcomes: Vec<Vec<&'static str>> = deviations
-                    .into_iter()
-                    .map(|(_, outcomes)| outcomes)
-                    .collect();
-                match deviations_available.entry(round_i) {
-                    std::collections::btree_map::Entry::Vacant(e) => {
-                        e.insert_entry(expected_outcomes);
-                    }
-                    std::collections::btree_map::Entry::Occupied(e) => {
-                        assert_eq!(
-                            *e.get(),
-                            expected_outcomes,
-                            "`deviate` returned lists of different lengths (or different expected \
-                            outcomes) for messages of the same round"
-                        );
-                    }
+        let party0 = party(0).inspect_outgoing_msg(|outgoing: &round_based::Outgoing<S::Msg>| {
+            let round_i = outgoing.msg.round();
+            let deviations = deviate(outgoing.msg.clone());
+            let expected_outcomes: Vec<Vec<&'static str>> = deviations
+                .into_iter()
+                .map(|(_, outcomes)| outcomes)
+                .collect();
+            match deviations_available.entry(round_i) {
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert_entry(expected_outcomes);
                 }
-            },
-        };
+                std::collections::btree_map::Entry::Occupied(e) => {
+                    assert_eq!(
+                        *e.get(),
+                        expected_outcomes,
+                        "`deviate` returned lists of different lengths (or different expected \
+                            outcomes) for messages of the same round"
+                    );
+                }
+            }
+        });
         let party0 = WithStderr {
             inner: party0,
             prefix: Some("Party 0: ".to_owned()),
@@ -311,11 +751,7 @@ mod sim_malicious_behavior {
 
                 // Add honest parties
                 for i in 1..parties_n {
-                    let party = party(i);
-                    let party = MapOutput {
-                        inner: party,
-                        f: |res: Result<T, E>| res.map_err(ProtocolError::Inner),
-                    };
+                    let party = party(i).map_output(|res| res.map_err(ProtocolError::Inner));
                     let party = WithStderr {
                         inner: party,
                         prefix: Some(format!("Party {i}: ")),
@@ -419,7 +855,7 @@ mod sim_malicious_behavior {
         SimStopped,
     }
 
-    struct InspectOutgoingMsg<S, F> {
+    pub struct InspectOutgoingMsg<S, F> {
         inner: S,
         f: F,
     }
@@ -452,7 +888,7 @@ mod sim_malicious_behavior {
     }
 
     #[expect(dead_code)] // TODO: move to round_based
-    struct MapOutgoingMsg<S, F> {
+    pub struct MapOutgoingMsg<S, F> {
         inner: S,
         f: F,
     }
@@ -481,7 +917,7 @@ mod sim_malicious_behavior {
         }
     }
 
-    struct MapOutput<S, F> {
+    pub struct MapOutput<S, F> {
         inner: S,
         f: F,
     }
@@ -513,6 +949,34 @@ mod sim_malicious_behavior {
             self.inner.received_msg(msg)
         }
     }
+
+    pub trait StateMachineExt: round_based::state_machine::StateMachine {
+        fn map_output<O, F>(self, f: F) -> MapOutput<Self, F>
+        where
+            F: FnMut(Self::Output) -> O,
+            Self: Sized,
+        {
+            MapOutput { inner: self, f }
+        }
+
+        #[allow(dead_code)] // TODO: to be moved into `round_based`
+        fn map_outgoing_msg<F>(self, f: F) -> MapOutgoingMsg<Self, F>
+        where
+            F: FnMut(round_based::Outgoing<Self::Msg>) -> round_based::Outgoing<Self::Msg>,
+            Self: Sized,
+        {
+            MapOutgoingMsg { inner: self, f }
+        }
+
+        fn inspect_outgoing_msg<F>(self, f: F) -> InspectOutgoingMsg<Self, F>
+        where
+            F: FnMut(&round_based::Outgoing<Self::Msg>),
+            Self: Sized,
+        {
+            InspectOutgoingMsg { inner: self, f }
+        }
+    }
+    impl<S> StateMachineExt for S where S: round_based::state_machine::StateMachine {}
 
     struct WithStderr<S> {
         inner: S,

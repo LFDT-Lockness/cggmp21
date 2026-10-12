@@ -163,8 +163,8 @@ pub struct Proof {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NiProof {
-    commitment: Commitment,
-    proof: Proof,
+    pub commitment: Commitment,
+    pub proof: Proof,
 }
 
 /// Interactive version of the proof

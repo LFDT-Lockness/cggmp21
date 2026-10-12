@@ -21,6 +21,7 @@ rand = { workspace = true }
 rand_dev = { workspace = true }
 
 digest.workspace = true
+udigest.workspace = true
 sha2 = { workspace = true }
 
 round-based = { workspace = true, features = ["derive", "sim", "state-machine"] }
