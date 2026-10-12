@@ -1,6 +1,8 @@
 //! In these tests, we simulate an adversary sending ZK proofs that do not pass the verification
 //! and assert that other parties detect it and return expected error.
 
+#![allow(clippy::type_complexity)]
+
 fn poison_proof_in_threshold_keygen_msg<E, L, D>(
     msg: cggmp24::keygen::ThresholdMsg<E, L, D>,
 ) -> Vec<(cggmp24::keygen::ThresholdMsg<E, L, D>, Vec<&'static str>)>
@@ -86,7 +88,6 @@ fn invalid_proof_detected_in_threshold_keygen() {
                     .map(|_key_share| {
                         // key_share doesn't implement Debug that is needed by
                         // sim_malicious_behavior, we erase it as it's not important in this test
-                        ()
                     })
             })
         },
@@ -163,7 +164,6 @@ fn invalid_proof_detected_in_nonthreshold_keygen() {
                     .map(|_key_share| {
                         // key_share doesn't implement Debug that is needed by
                         // sim_malicious_behavior, we erase it as it's not important in this test
-                        ()
                     })
             })
         },
@@ -270,7 +270,6 @@ fn invalid_proof_detected_in_aux_gen() {
                     .map(|_key_share| {
                         // key_share doesn't implement Debug that is needed by
                         // sim_malicious_behavior, we erase it as it's not important in this test
-                        ()
                     })
             })
         },
