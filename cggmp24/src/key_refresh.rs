@@ -256,46 +256,23 @@ enum Bug {
 /// It _can be_ cryptographically proven, but we do not support it yet.
 #[derive(Debug, Error)]
 #[error("Protocol aborted; malicious parties: {parties:?}; reason: {reason}")]
-struct ProtocolAborted {
-    pub reason: ProtocolAbortReason,
-    pub parties: Vec<AbortBlame>,
-}
-
-/// Reason for protocol abort: which exact check has failed
-#[derive(Debug, Error)]
-enum ProtocolAbortReason {
-    #[error("decommitment doesn't match commitment")]
-    InvalidDecommitment,
-    #[error("provided invalid proof for Rmod")]
-    InvalidModProof,
-    #[error("provided invalid proof for Rfac")]
-    InvalidFacProof,
-    #[error("N, s and t parameters are invalid")]
-    InvalidRingPedersenParameters,
-    #[error("provided invalid proof for Prm")]
-    InvalidPrmProof,
+enum ProtocolAborted {
+    #[error("decommitment doesn't match commitment; malicious parties: {0:?}")]
+    InvalidDecommitment(Vec<(AbortBlame, ())>),
+    #[error("provided invalid proof for Rmod; malicious parties: {0:?}")]
+    InvalidModProof(Vec<(AbortBlame, paillier_zk::InvalidProof)>),
+    #[error("provided invalid proof for Rfac; malicious parties: {0:?}")]
+    InvalidFacProof(Vec<(AbortBlame, ())>),
+    #[error("N, s and t parameters are invalid; malicious parties: {0:?}")]
+    InvalidRingPedersenParameters(Vec<(AbortBlame, ())>),
+    #[error("provided invalid proof for Prm; malicious parties: {0:?}")]
+    InvalidPrmProof(
+        Vec<(
+            AbortBlame,
+            crate::zk::ring_pedersen_parameters::InvalidProof,
+        )>,
+    ),
+    // Note: we can't possibly identify abort in echo round
     #[error("round 1 was not reliable")]
     Round1NotReliable,
-}
-
-macro_rules! make_factory {
-    ($function:ident, $reason:ident) => {
-        fn $function(parties: Vec<AbortBlame>) -> Self {
-            Self {
-                reason: ProtocolAbortReason::$reason,
-                parties,
-            }
-        }
-    };
-}
-impl ProtocolAborted {
-    make_factory!(invalid_decommitment, InvalidDecommitment);
-    make_factory!(invalid_mod_proof, InvalidModProof);
-    make_factory!(invalid_fac_proof, InvalidFacProof);
-    make_factory!(
-        invalid_ring_pedersen_parameters,
-        InvalidRingPedersenParameters
-    );
-    make_factory!(invalid_prm_proof, InvalidPrmProof);
-    make_factory!(round1_not_reliable, Round1NotReliable);
 }

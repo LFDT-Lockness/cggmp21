@@ -13,7 +13,7 @@ use crate::{
     key_share::{AuxInfo, DirtyAuxInfo, PedersenParams, Validate},
     progress::Tracer,
     security_level::SecurityLevel,
-    utils::{self, collect_blame, AbortBlame},
+    utils,
     zk::ring_pedersen_parameters as π_prm,
     ExecutionId,
 };
@@ -276,14 +276,17 @@ where
         tracer.msgs_received();
 
         tracer.stage("Assert other parties hashed messages (reliability check)");
-        let parties_have_different_hashes = hashes
-            .into_iter_indexed()
-            .filter(|(_j, _msg_id, h_j)| h_i != h_j.0)
-            .map(|(j, msg_id, _)| AbortBlame::new(j, msg_id, msg_id))
-            .collect::<Vec<_>>();
-        if !parties_have_different_hashes.is_empty() {
-            return Err(ProtocolAborted::round1_not_reliable(parties_have_different_hashes).into());
-        }
+        utils::collect_simple_blame(
+            &hashes,
+            |_j, h_j| {
+                if h_i != h_j.0 {
+                    Err(())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .map_err(|_| ProtocolAborted::Round1NotReliable)?;
     }
 
     tracer.send_msg();
@@ -305,31 +308,34 @@ where
 
     // validate decommitments
     tracer.stage("Validate round 1 decommitments");
-    let blame = collect_blame(&decommitments, &commitments, |j, decomm, comm| {
+    utils::collect_blame(&decommitments, &commitments, |j, decomm, comm| {
         let com_expected = udigest::hash::<D>(&unambiguous::HashCom {
             sid,
             prover: j,
             decommitment: decomm,
         });
-        com_expected != comm.commitment
-    });
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_decommitment(blame).into());
-    }
+        if com_expected != comm.commitment {
+            Err(())
+        } else {
+            Ok(())
+        }
+    })
+    .map_err(ProtocolAborted::InvalidDecommitment)?;
     // validate parameters and param_proofs
     tracer.stage("Validate pedersen params consistency");
-    let blame = utils::collect_simple_blame(&decommitments, |_, d| {
+    utils::collect_simple_blame(&decommitments, |_, d| {
         if [&d.N, &d.hat_N]
             .iter()
             .any(|biprime| !crate::security_level::validate_public_paillier_key_size::<L>(biprime))
         {
-            return true;
+            return Err(());
         }
-        !d.t.in_mult_group_of(&d.hat_N) || !d.s.in_mult_group_of(&d.hat_N)
-    });
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_ring_pedersen_parameters(blame).into());
-    }
+        if !d.t.in_mult_group_of(&d.hat_N) || !d.s.in_mult_group_of(&d.hat_N) {
+            return Err(());
+        }
+        Ok(())
+    })
+    .map_err(ProtocolAborted::InvalidRingPedersenParameters)?;
     tracer.stage("Construct aux info");
     let mut pedersen_params = decommitments
         .iter()
@@ -359,17 +365,14 @@ where
     }
 
     tracer.stage("Validate П_prm (ψˆ_i)");
-    let blame = utils::collect_simple_blame(&decommitments, |j, d| {
+    utils::collect_simple_blame(&decommitments, |j, d| {
         π_prm::verify::<{ crate::security_level::M }, D>(
             &unambiguous::ProofPrm { sid, prover: j },
             &aux.pedersen_params[usize::from(j)],
             &d.params_proof,
         )
-        .is_err()
-    });
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_prm_proof(blame).into());
-    }
+    })
+    .map_err(ProtocolAborted::InvalidPrmProof)?;
 
     tracer.stage("Add together shared random bytes");
     // rho in paper, collective random bytes
@@ -455,7 +458,7 @@ where
 
     tracer.stage("Validate ψ_j (П_mod)");
     // verify mod proofs
-    let blame = collect_blame(
+    utils::collect_blame(
         &decommitments,
         &shares_msg_b,
         |j, decommitment, proof_msg| {
@@ -469,24 +472,20 @@ where
                 &proof_msg.mod_proof,
                 rng,
             )
-            .is_err()
         },
-    );
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_mod_proof(blame).into());
-    }
+    )
+    .map_err(ProtocolAborted::InvalidModProof)?;
 
     tracer.stage("Validate ψ'_j,i (П_fac)");
-
     // verify fac proofs
     let phi_common_aux: π_fac::Aux = (&aux.pedersen_params[usize::from(i)]).into();
-    let blame = collect_blame(
+    utils::collect_blame(
         &decommitments,
         &shares_msg_b,
         |j, decommitment, proof_msg| {
             let n_root = match decommitment.N.sqrt_ref() {
                 Some(root) => root,
-                None => return true,
+                None => return Err(()),
             };
             π_fac::non_interactive::verify::<D>(
                 &unambiguous::ProofFac {
@@ -502,12 +501,10 @@ where
                 &π_fac_security,
                 &proof_msg.fac_proof,
             )
-            .is_err()
+            .map_err(|_| ())
         },
-    );
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_fac_proof(blame).into());
-    }
+    )
+    .map_err(ProtocolAborted::InvalidFacProof)?;
 
     // verifications passed, compute final key shares
 

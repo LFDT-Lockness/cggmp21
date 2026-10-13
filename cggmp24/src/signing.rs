@@ -987,59 +987,57 @@ where
             .map_err(IoError::receive_message)?;
         tracer.msgs_received();
         tracer.stage("Assert other parties hashed messages (reliability check)");
-        let parties_have_different_hashes =
-            utils::collect_simple_blame(&round1a_hashes, |_j, hash| hash.0 != h_i);
-        if !parties_have_different_hashes.is_empty() {
-            return Err(SigningAborted::Round1aNotReliable(parties_have_different_hashes).into());
-        }
+        utils::collect_simple_blame(&round1a_hashes, |_j, hash| {
+            if hash.0 != h_i {
+                Err(())
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|_| SigningAborted::Round1aNotReliable)?;
     }
 
     // Step 1. Verify proofs
     tracer.stage("Verify psi0, psi1 proofs");
-    let faulty_parties =
-        utils::collect_blame_with_data(&ciphertexts, &psi_proofs, |j, ciphertexts, proof| {
-            let N_j = &N[usize::from(j)];
-            pi_enc_elg::non_interactive::verify::<E, D>(
-                &unambiguous::ProofEnc {
-                    sid,
-                    prover: j,
-                    num: 0,
-                },
-                &R_i.into(),
-                pi_enc_elg::Data {
-                    key: N_j,
-                    ciphertext: &ciphertexts.K,
-                    a: &ciphertexts.Y,
-                    b: &ciphertexts.A1,
-                    x: &ciphertexts.A2,
-                },
-                &proof.psi0,
-                &security_params.pi_enc_elg,
-            )
-            .err()?;
-            pi_enc_elg::non_interactive::verify::<E, D>(
-                &unambiguous::ProofEnc {
-                    sid,
-                    prover: j,
-                    num: 1,
-                },
-                &R_i.into(),
-                pi_enc_elg::Data {
-                    key: N_j,
-                    ciphertext: &ciphertexts.G,
-                    a: &ciphertexts.Y,
-                    b: &ciphertexts.B1,
-                    x: &ciphertexts.B2,
-                },
-                &proof.psi1,
-                &security_params.pi_enc_elg,
-            )
-            .err()
-        });
+    utils::collect_blame(&ciphertexts, &psi_proofs, |j, ciphertexts, proof| {
+        let N_j = &N[usize::from(j)];
+        pi_enc_elg::non_interactive::verify::<E, D>(
+            &unambiguous::ProofEnc {
+                sid,
+                prover: j,
+                num: 0,
+            },
+            &R_i.into(),
+            pi_enc_elg::Data {
+                key: N_j,
+                ciphertext: &ciphertexts.K,
+                a: &ciphertexts.Y,
+                b: &ciphertexts.A1,
+                x: &ciphertexts.A2,
+            },
+            &proof.psi0,
+            &security_params.pi_enc_elg,
+        )?;
+        pi_enc_elg::non_interactive::verify::<E, D>(
+            &unambiguous::ProofEnc {
+                sid,
+                prover: j,
+                num: 1,
+            },
+            &R_i.into(),
+            pi_enc_elg::Data {
+                key: N_j,
+                ciphertext: &ciphertexts.G,
+                a: &ciphertexts.Y,
+                b: &ciphertexts.B1,
+                x: &ciphertexts.B2,
+            },
+            &proof.psi1,
+            &security_params.pi_enc_elg,
+        )
+    })
+    .map_err(SigningAborted::EncProofOfK)?;
 
-    if !faulty_parties.is_empty() {
-        return Err(SigningAborted::EncProofOfK(faulty_parties).into());
-    }
     runtime.yield_now().await;
 
     // Step 2
@@ -1217,82 +1215,78 @@ where
         .map_err(IoError::receive_message)?;
     tracer.msgs_received();
 
-    let faulty_parties =
-        utils::collect_blame_with_data(&round2_msgs, &ciphertexts, |j, msg, ciphertexts| {
-            tracer.stage("Retrieve auxiliary data");
-            let X_j = X[usize::from(j)];
-            let enc_j = &N[usize::from(j)];
+    utils::collect_blame(&round2_msgs, &ciphertexts, |j, msg, ciphertexts| {
+        tracer.stage("Retrieve auxiliary data");
+        let X_j = X[usize::from(j)];
+        let enc_j = &N[usize::from(j)];
 
-            tracer.stage("Validate tilde_psi_j");
-            let tilde_psi_invalid = pi_elog::non_interactive::verify::<E, D>(
-                &unambiguous::ProofElog {
-                    sid,
-                    prover: j,
-                    prime: false,
-                },
-                pi_elog::Data {
-                    l: &ciphertexts.B1,
-                    m: &ciphertexts.B2,
-                    x: &ciphertexts.Y,
-                    y: &msg.Gamma,
-                    h: &Point::generator().to_point(),
-                },
-                &msg.tilde_psi,
-            )
-            .err();
+        tracer.stage("Validate tilde_psi_j");
+        let tilde_psi_invalid = pi_elog::non_interactive::verify::<E, D>(
+            &unambiguous::ProofElog {
+                sid,
+                prover: j,
+                prime: false,
+            },
+            pi_elog::Data {
+                l: &ciphertexts.B1,
+                m: &ciphertexts.B2,
+                x: &ciphertexts.Y,
+                y: &msg.Gamma,
+                h: &Point::generator().to_point(),
+            },
+            &msg.tilde_psi,
+        )
+        .err();
 
-            tracer.stage("Validate psi_i,j");
-            let psi_j_invalid = pi_aff::non_interactive::verify::<E, D>(
-                &unambiguous::ProofPsi {
-                    sid,
-                    prover: j,
-                    hat: false,
-                },
-                &R_i.into(),
-                pi_aff::Data {
-                    key_j: &dec_i,
-                    key_i: enc_j,
-                    c: &K_i,
-                    d: &msg.D,
-                    y: &msg.F,
-                    x: &msg.Gamma,
-                },
-                &security_params.pi_aff,
-                &msg.psi_j,
-            )
-            .err();
+        tracer.stage("Validate psi_i,j");
+        let psi_j_invalid = pi_aff::non_interactive::verify::<E, D>(
+            &unambiguous::ProofPsi {
+                sid,
+                prover: j,
+                hat: false,
+            },
+            &R_i.into(),
+            pi_aff::Data {
+                key_j: &dec_i,
+                key_i: enc_j,
+                c: &K_i,
+                d: &msg.D,
+                y: &msg.F,
+                x: &msg.Gamma,
+            },
+            &security_params.pi_aff,
+            &msg.psi_j,
+        )
+        .err();
 
-            tracer.stage("Validate hat_psi_i,j");
-            let hat_psi_j_invalid = pi_aff::non_interactive::verify::<E, D>(
-                &unambiguous::ProofPsi {
-                    sid,
-                    prover: j,
-                    hat: true,
-                },
-                &R_i.into(),
-                pi_aff::Data {
-                    key_j: &dec_i,
-                    key_i: enc_j,
-                    c: &K_i,
-                    d: &msg.hat_D,
-                    y: &msg.hat_F,
-                    x: &X_j,
-                },
-                &security_params.pi_aff,
-                &msg.hat_psi_j,
-            )
-            .err();
+        tracer.stage("Validate hat_psi_i,j");
+        let hat_psi_j_invalid = pi_aff::non_interactive::verify::<E, D>(
+            &unambiguous::ProofPsi {
+                sid,
+                prover: j,
+                hat: true,
+            },
+            &R_i.into(),
+            pi_aff::Data {
+                key_j: &dec_i,
+                key_i: enc_j,
+                c: &K_i,
+                d: &msg.hat_D,
+                y: &msg.hat_F,
+                x: &X_j,
+            },
+            &security_params.pi_aff,
+            &msg.hat_psi_j,
+        )
+        .err();
 
-            if tilde_psi_invalid.is_some() || psi_j_invalid.is_some() || hat_psi_j_invalid.is_some()
-            {
-                Some((tilde_psi_invalid, psi_j_invalid, hat_psi_j_invalid))
-            } else {
-                None
-            }
-        });
-    if !faulty_parties.is_empty() {
-        return Err(SigningAborted::InvalidPsi(faulty_parties).into());
-    }
+        if tilde_psi_invalid.is_some() || psi_j_invalid.is_some() || hat_psi_j_invalid.is_some() {
+            Err((tilde_psi_invalid, psi_j_invalid, hat_psi_j_invalid))
+        } else {
+            Ok(())
+        }
+    })
+    .map_err(SigningAborted::InvalidPsi)?;
     runtime.yield_now().await;
 
     // Step 2
@@ -1373,28 +1367,24 @@ where
     tracer.msgs_received();
 
     tracer.stage("Validate psi_prime_prime");
-    let faulty_parties =
-        utils::collect_blame_with_data(&round3_msgs, &ciphertexts, |j, msg_j, ciphertext_j| {
-            pi_elog::non_interactive::verify::<E, D>(
-                &unambiguous::ProofElog {
-                    sid,
-                    prover: j,
-                    prime: true,
-                },
-                pi_elog::Data {
-                    l: &ciphertext_j.A1,
-                    m: &ciphertext_j.A2,
-                    x: &ciphertext_j.Y,
-                    y: &msg_j.Delta,
-                    h: &Gamma,
-                },
-                &msg_j.psi_prime,
-            )
-            .err()
-        });
-    if !faulty_parties.is_empty() {
-        return Err(SigningAborted::InvalidPsiPrimePrime(faulty_parties).into());
-    }
+    utils::collect_blame(&round3_msgs, &ciphertexts, |j, msg_j, ciphertext_j| {
+        pi_elog::non_interactive::verify::<E, D>(
+            &unambiguous::ProofElog {
+                sid,
+                prover: j,
+                prime: true,
+            },
+            pi_elog::Data {
+                l: &ciphertext_j.A1,
+                m: &ciphertext_j.A2,
+                x: &ciphertext_j.Y,
+                y: &msg_j.Delta,
+                h: &Gamma,
+            },
+            &msg_j.psi_prime,
+        )
+    })
+    .map_err(SigningAborted::InvalidPsiPrimePrime)?;
     runtime.yield_now().await;
 
     // Step 2
@@ -1726,7 +1716,7 @@ enum SigningAborted {
     #[error("resulting signature is not valid")]
     SignatureInvalid,
     #[error("other parties received different broadcast messages at round1a")]
-    Round1aNotReliable(Vec<utils::AbortBlame>),
+    Round1aNotReliable,
 }
 
 #[derive(Debug, Error)]
