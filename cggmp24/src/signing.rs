@@ -688,13 +688,30 @@ where
         .as_ref()
         .map(|s| s.min_signers)
         .unwrap_or(n);
-    if S.len() != usize::from(t) {
-        return Err(InvalidArgs::MismatchedAmountOfParties.into());
-    }
     if !(i < t) {
         return Err(InvalidArgs::SignerIndexOutOfBounds.into());
     }
-    if S.iter().any(|&S_j| S_j >= n) {
+    // S must be an injective mapping of indexes at signing to the indexes the parties occupied at
+    // keygen. These checks must be satisfied:
+    // 1. |S| = t
+    if S.len() != usize::from(t) {
+        return Err(InvalidArgs::MismatchedAmountOfParties.into());
+    }
+    // 2. S ⊂ [n]
+    let mut S_iter = S.iter();
+    while let Some(S_j) = S_iter.next() {
+        if *S_j >= n {
+            return Err(InvalidArgs::InvalidS.into());
+        }
+        for S_k in S_iter.as_slice() {
+            if S_j == S_k {
+                // Duplicate found
+                return Err(InvalidArgs::InvalidS.into());
+            }
+        }
+    }
+    // 3. S_i = key_share.i
+    if S[usize::from(i)] != key_share.i {
         return Err(InvalidArgs::InvalidS.into());
     }
 
@@ -1725,7 +1742,7 @@ enum InvalidArgs {
     MismatchedAmountOfParties,
     #[error("signer index `i` is out of bounds (must be < n)")]
     SignerIndexOutOfBounds,
-    #[error("party index in S is out of bounds (must be < n)")]
+    #[error("mapping `S` is invalid: it must be injective mapping from `0..t` to `0..n`")]
     InvalidS,
 }
 
