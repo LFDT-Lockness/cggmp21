@@ -72,11 +72,12 @@ impl Aux {
 
     /// Returns a stripped version of `Aux` that contains only public data which can be digested
     /// via [`udigest::Digestable`]
-    pub fn digest_public_data(&self) -> impl udigest::Digestable {
+    pub fn digest_public_data(&self) -> impl udigest::Digestable + '_ {
+        let digest_int = |x| udigest::as_::As::<_, &encoding::Integer>::new(x);
         udigest::inline_struct!("paillier_zk.aux" {
-            s: udigest::Bytes(self.s.to_bytes_msf()),
-            t: udigest::Bytes(self.t.to_bytes_msf()),
-            rsa_modulo: udigest::Bytes(self.rsa_modulo.to_bytes_msf()),
+            s: digest_int(&self.s),
+            t: digest_int(&self.t),
+            rsa_modulo: digest_int(&self.rsa_modulo),
         })
     }
 }
@@ -260,11 +261,17 @@ pub mod encoding {
     pub struct Integer;
     impl udigest::DigestAs<fast_paillier::backend::Integer> for Integer {
         fn digest_as<B: udigest::Buffer>(
-            value: &fast_paillier::backend::Integer,
+            x: &fast_paillier::backend::Integer,
             encoder: udigest::encoding::EncodeValue<B>,
         ) {
-            let digits = value.to_bytes_msf();
-            encoder.encode_leaf_value(digits)
+            encoder
+                .encode_leaf()
+                .chain(match x.sign() {
+                    fast_paillier::backend::Sign::NonNegative => &[1_u8],
+                    fast_paillier::backend::Sign::Negative => &[0_u8],
+                })
+                .chain(x.to_bytes_msf())
+                .finish()
         }
     }
 

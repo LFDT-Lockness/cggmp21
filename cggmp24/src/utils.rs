@@ -212,7 +212,14 @@ pub mod encoding {
             x: &backend::Integer,
             encoder: udigest::encoding::EncodeValue<B>,
         ) {
-            encoder.encode_leaf_value(x.to_bytes_msf())
+            encoder
+                .encode_leaf()
+                .chain(match x.sign() {
+                    backend::Sign::NonNegative => &[1_u8],
+                    backend::Sign::Negative => &[0_u8],
+                })
+                .chain(x.to_bytes_msf())
+                .finish()
         }
     }
 }
