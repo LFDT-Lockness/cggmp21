@@ -93,10 +93,14 @@ impl<L: SecurityLevel> Validate for DirtyAuxInfo<L> {
 
     fn is_valid(&self) -> Result<(), InvalidKeyShare> {
         if self.pedersen_params.iter().any(|p| {
-            !p.s.gcd_ref(&p.hat_N).is_one()
-                || !p.t.gcd_ref(&p.hat_N).is_one()
+            let hat_N_minus_one = &p.hat_N - 1;
+            !p.s.in_mult_group_of(&p.hat_N)
+                || !p.t.in_mult_group_of(&p.hat_N)
+                // s,t != ±1 mod hat_N
                 || p.s.is_one()
                 || p.t.is_one()
+                || p.s == hat_N_minus_one
+                || p.t == hat_N_minus_one
         }) {
             return Err(InvalidKeyShareReason::StGcdN.into());
         }

@@ -330,7 +330,15 @@ where
         {
             return Err(());
         }
-        if !d.t.in_mult_group_of(&d.hat_N) || !d.s.in_mult_group_of(&d.hat_N) {
+        let N_minus_one = &d.hat_N - 1;
+        if !d.t.in_mult_group_of(&d.hat_N)
+            || !d.s.in_mult_group_of(&d.hat_N)
+            // s,t != ±1 mod hat_N
+            || d.t.is_one()
+            || d.s.is_one()
+            || d.t == N_minus_one
+            || d.s == N_minus_one
+        {
             return Err(());
         }
         Ok(())
