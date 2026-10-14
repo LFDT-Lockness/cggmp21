@@ -115,7 +115,7 @@ impl<L: SecurityLevel> Validate for DirtyAuxInfo<L> {
         if let Some(N) = self
             .N
             .iter()
-            .find(|N| !crate::security_level::validate_public_paillier_key_size::<L>(N))
+            .find(|N| !crate::security_level::validate_public_paillier_in_range::<L>(N))
         {
             return Err(InvalidKeyShareReason::PaillierPkTooSmall {
                 required: L::RSA_PUBKEY_BITLEN,
@@ -125,7 +125,7 @@ impl<L: SecurityLevel> Validate for DirtyAuxInfo<L> {
         }
 
         if let Some(params) = self.pedersen_params.iter().find(|params| {
-            !crate::security_level::validate_public_paillier_key_size::<L>(&params.hat_N)
+            !crate::security_level::validate_public_paillier_in_range::<L>(&params.hat_N)
         }) {
             return Err(InvalidKeyShareReason::PedersenModuleTooSmall {
                 required: L::RSA_PUBKEY_BITLEN,

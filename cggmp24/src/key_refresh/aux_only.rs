@@ -326,7 +326,7 @@ where
     utils::collect_simple_blame(&decommitments, |_, d| {
         if [&d.N, &d.hat_N]
             .iter()
-            .any(|biprime| !crate::security_level::validate_public_paillier_key_size::<L>(biprime))
+            .any(|biprime| !crate::security_level::validate_public_paillier_in_range::<L>(biprime))
         {
             return Err(());
         }
