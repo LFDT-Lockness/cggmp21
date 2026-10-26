@@ -154,12 +154,15 @@ pub fn subset<T: Clone, I: Into<usize> + Copy>(indexes: &[I], list: &[T]) -> Opt
 ///
 /// Only supposed to be used in the tests.
 #[cfg(test)]
-pub fn generate_blum_prime(rng: &mut impl rand_core::RngCore, bits_size: u32) -> Integer {
+pub fn generate_blum_prime(
+    rng: &mut impl rand_core::RngCore,
+    bits_size: u32,
+) -> Result<Integer, crate::fast_paillier::backend::InvalidInput> {
     loop {
-        let n = Integer::generate_prime(rng, bits_size);
+        let n = Integer::generate_prime(rng, bits_size)?;
 
         if n.mod_u(4) == 3 {
-            break n;
+            break Ok(n);
         }
     }
 }
@@ -171,17 +174,19 @@ pub fn generate_pedersen_params(
     q: Integer,
 ) -> Result<(crate::key_share::PedersenParams, Integer, Integer), GenPedersenError> {
     let crt = paillier_zk::fast_paillier::utils::CrtExp::build_n(&p, &q)
-        .ok_or(GenPedersenError::BuildCrt)?;
+        .ok_or(GenPedersenErrorReason::BuildCrt)?;
     let N = &p * &q;
     let phi_N = (&p - 1u8) * (&q - 1u8);
 
-    let r = Integer::sample_in_mult_group_of(rng, &N);
-    let lambda = Integer::random_below(phi_N.clone() >> 2, rng);
+    let r =
+        Integer::sample_in_mult_group_of(rng, &N).map_err(|_| GenPedersenErrorReason::InvalidPQ)?;
+    let lambda = Integer::random_below(phi_N.clone() >> 2, rng)
+        .map_err(|_| GenPedersenErrorReason::InvalidPQ)?;
 
     let t = r.square().modulo(&N);
     let s = crt
         .exp(&t, &crt.prepare_exponent(&lambda))
-        .ok_or(GenPedersenError::PowMod)?;
+        .ok_or(GenPedersenErrorReason::PowMod)?;
 
     let params = crate::key_share::PedersenParams {
         hat_N: N,
@@ -195,7 +200,13 @@ pub fn generate_pedersen_params(
 }
 
 #[derive(thiserror::Error, Debug)]
-pub enum GenPedersenError {
+#[error(transparent)]
+pub struct GenPedersenError(#[from] GenPedersenErrorReason);
+
+#[derive(thiserror::Error, Debug)]
+enum GenPedersenErrorReason {
+    #[error("invalid p, q")]
+    InvalidPQ,
     #[error("build crt")]
     BuildCrt,
     #[error("pow mod")]

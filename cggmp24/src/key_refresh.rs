@@ -96,7 +96,13 @@ impl<L: SecurityLevel> PregeneratedPrimes<L> {
     /// Generates primes. Takes some time.
     pub fn generate<R: RngCore>(rng: &mut R) -> Self {
         Self {
-            primes: [(); 4].map(|_| Integer::generate_safe_prime(rng, L::RSA_PRIME_BITLEN)),
+            primes: [(); 4].map(|_| {
+                // expect usage: safe primes generation returns an error if requested to generate a
+                // prime of less than 100bits. No real-world security level can have this prime size.
+                #[allow(clippy::expect_used)]
+                Integer::generate_safe_prime(rng, L::RSA_PRIME_BITLEN)
+                    .expect("primes len in the security level is too low")
+            }),
             _phantom: std::marker::PhantomData,
         }
     }

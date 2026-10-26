@@ -845,8 +845,10 @@ where
     let gamma_i = SecretScalar::<E>::random(rng);
     let k_i = SecretScalar::<E>::random(rng);
 
-    let v_i = Integer::sample_in_mult_group_of(rng, dec_i.n());
-    let rho_i = Integer::sample_in_mult_group_of(rng, dec_i.n());
+    let v_i = Integer::sample_in_mult_group_of(rng, dec_i.n())
+        .map_err(|e| Bug::SampleInMultGroup(BugSource::v_i, e))?;
+    let rho_i = Integer::sample_in_mult_group_of(rng, dec_i.n())
+        .map_err(|e| Bug::SampleInMultGroup(BugSource::rho_i, e))?;
 
     tracer.stage("Encrypt G_i and K_i");
     let G_i = dec_i
@@ -1092,10 +1094,22 @@ where
         let R_j = &R[usize::from(j)];
         let enc_j = &N[usize::from(j)];
 
-        let r_ij = dec_i.n().random_below_ref(rng);
-        let hat_r_ij = dec_i.n().random_below_ref(rng);
-        let s_ij = enc_j.n().random_below_ref(rng);
-        let hat_s_ij = enc_j.n().random_below_ref(rng);
+        let r_ij = dec_i
+            .n()
+            .random_below_ref(rng)
+            .map_err(|e| Bug::SampleInMultGroup(BugSource::r_ij, e))?;
+        let hat_r_ij = dec_i
+            .n()
+            .random_below_ref(rng)
+            .map_err(|e| Bug::SampleInMultGroup(BugSource::hat_r_ij, e))?;
+        let s_ij = enc_j
+            .n()
+            .random_below_ref(rng)
+            .map_err(|e| Bug::SampleInMultGroup(BugSource::s_ij, e))?;
+        let hat_s_ij = enc_j
+            .n()
+            .random_below_ref(rng)
+            .map_err(|e| Bug::SampleInMultGroup(BugSource::hat_s_ij, e))?;
 
         let beta_ij = Integer::from_rng_half_pm(rng, &J);
         let hat_beta_ij = Integer::from_rng_half_pm(rng, &J);
@@ -1778,15 +1792,23 @@ enum Bug {
     DerivedChildKeyZero,
     #[error("derived child share is zero - probability of that is negligible")]
     DerivedChildShareZero,
+    #[error("{0:?}: sample_in_mult_group_of: {1}")]
+    SampleInMultGroup(BugSource, fast_paillier::backend::InvalidInput),
 }
 
 #[derive(Debug)]
 #[allow(non_camel_case_types)]
 enum BugSource {
+    v_i,
+    rho_i,
     G_i,
     K_i,
     gamma_i_times_K_j,
     neg_beta_ij_enc,
+    r_ij,
+    hat_r_ij,
+    s_ij,
+    hat_s_ij,
     D_ji,
     F_ji,
     x_i_times_K_j,

@@ -908,8 +908,8 @@ dependencies = [
 
 [[package]]
 name = "fast-paillier"
-version = "0.3.3"
-source = "git+https://github.com/LFDT-Lockness/fast-paillier?branch=replace-glass-pumpkin#219cdc5f0bfbc585436b40cdc4f50aaec6cb637f"
+version = "0.4.0"
+source = "git+https://github.com/LFDT-Lockness/fast-paillier?branch=m#c2944b66f67c5527ca39a717cb322dafe9d31ead"
 dependencies = [
  "bytemuck",
  "crypto-bigint 0.7.5",

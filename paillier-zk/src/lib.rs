@@ -53,6 +53,8 @@ enum ErrorReason {
     Paillier(#[source] fast_paillier::Error),
     #[error("bug: vec has unexpected length")]
     Length,
+    #[error("provided `n` is invalid: {0}")]
+    InvalidN(backend::InvalidInput),
 }
 
 impl From<BadExponent> for Error {

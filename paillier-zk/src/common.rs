@@ -130,6 +130,8 @@ pub enum InvalidProofReason {
     /// Conversion failed (e.g. from u32 to usize)
     #[error("conversion failed")]
     Conversion,
+    #[error("invalid `n`")]
+    InvalidN,
 }
 
 impl InvalidProof {
@@ -192,15 +194,32 @@ impl IntegerExt for Integer {
     }
 
     fn from_rng_half_pm<R: rand_core::RngCore>(rng: &mut R, range: &Self) -> Self {
-        if range.is_even() {
-            let half_range = range >> 1;
-            let range_plus_one = range + 1u32;
-            range_plus_one.random_below(rng) - half_range
+        let abs_range = match range.cmp0() {
+            std::cmp::Ordering::Equal => {
+                // sampling from range `0..=0`
+                return Integer::zero();
+            }
+            std::cmp::Ordering::Less => -range,
+            std::cmp::Ordering::Greater => range.clone(),
+        };
+        if abs_range.is_even() {
+            let half_abs_range = &abs_range >> 1;
+            let abs_range_plus_one = abs_range + 1u32;
+            // unwrap usage: `random_below` returns error if `abs_range_plus_one <= 0`.
+            // It's guaranteed by construction that `abs_range_plus_one >= 2`
+            #[allow(clippy::unwrap_used)]
+            let random = abs_range_plus_one.random_below(rng).unwrap();
+            random - half_abs_range
         } else {
             // range is odd, so half of the range minus one (that is `(range -
             // 1) / 2`) is range / 2
-            let half_range_minus_one = range >> 1;
-            range.random_below_ref(rng) - half_range_minus_one
+            let half_range_minus_one = &abs_range >> 1;
+            // unwrap usage: `random_below` returns error if `abs_range <= 0`.
+            // It's guaranteed by construction that `abs_range >= 1`, since we removed the sign and
+            // we checked that it's odd.
+            #[allow(clippy::unwrap_used)]
+            let random = abs_range.random_below(rng).unwrap();
+            random - half_range_minus_one
         }
     }
 
@@ -305,8 +324,8 @@ pub mod test {
 
         let (s, t) = {
             let phi_n = (p - 1u8) * (q - 1u8);
-            let r = Integer::sample_in_mult_group_of(rng, &n);
-            let lambda = phi_n.random_below(rng);
+            let r = Integer::sample_in_mult_group_of(rng, &n).unwrap();
+            let lambda = phi_n.random_below(rng).unwrap();
 
             let t = r.square().modulo(&n);
             let s = t.pow_mod_ref(&lambda, &n).unwrap();
@@ -325,7 +344,7 @@ pub mod test {
 
     pub fn generate_blum_prime(rng: &mut impl rand_core::RngCore, bits_size: u32) -> Integer {
         loop {
-            let n = Integer::generate_prime(rng, bits_size);
+            let n = Integer::generate_prime(rng, bits_size).unwrap();
             if n.mod_u(4) == 3 {
                 break n;
             }
@@ -392,8 +411,8 @@ mod _test {
 
         // Random integers within the range
         for _ in 0..100 {
-            let x = (&x_max + 1u8).random_below(&mut rng);
-            let y = (&y_max + 1u8).random_below(&mut rng);
+            let x = (&x_max + 1u8).random_below(&mut rng).unwrap();
+            let y = (&y_max + 1u8).random_below(&mut rng).unwrap();
 
             let x = if rand::Rng::gen(&mut rng) { x } else { -x };
             let y = if rand::Rng::gen(&mut rng) { y } else { -y };

@@ -24,8 +24,8 @@ fn main() -> Result<()> {
 
         let (s, t) = {
             let phi_n = (p.clone() - 1u8) * (q.clone() - 1u8);
-            let r = Integer::sample_in_mult_group_of(&mut rng, &n);
-            let lambda = phi_n.random_below(&mut rng);
+            let r = Integer::sample_in_mult_group_of(&mut rng, &n).unwrap();
+            let lambda = phi_n.random_below(&mut rng).unwrap();
 
             let t = r.square().modulo(&n);
             let s = t.pow_mod_ref(&lambda, &n).unwrap().into();
@@ -99,7 +99,7 @@ fn generate_paillier_key(
 /// Safe primes can be generated using [`fast_paillier::utils::generate_safe_prime`]
 fn generate_blum_prime(rng: &mut impl rand_core::RngCore, bits_size: u32) -> Integer {
     loop {
-        let n = Integer::generate_prime(rng, bits_size);
+        let n = Integer::generate_prime(rng, bits_size).unwrap();
         if n.mod_u(4) == 3 {
             break n;
         }
