@@ -1,5 +1,5 @@
-/// Replicates `array::try_map` that is currently unstable. The module should be
-/// removed once the function becomes stable.
+//! Replicates `array::try_map` that is currently unstable. The module should be
+//! removed once the function becomes stable.
 
 /// Replicates `array::try_map` that is not stable yet
 pub fn array_try_map<T, U, E, const N: usize>(
