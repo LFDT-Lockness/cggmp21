@@ -89,21 +89,9 @@ pub fn prove<const M: usize, D: Digest>(
     phi: &Integer,
     lambda: &Integer,
 ) -> Result<Proof<M>, ZkError> {
-    // array::try_map is not stable yet, so we have to do this dirty
-    let mut error = None;
-    let private_commitment = [(); M].map(|()| match phi.random_below_ref(rng) {
-        Ok(x) => Some(x),
-        Err(err) => {
-            error = Some(err);
-            None
-        }
-    });
-    if let Some(error) = error {
-        return Err(Reason::RandomBelow(error).into());
-    }
-    // unwrap usage: `None` means that `phi.random_below_ref` returned an error,
-    // but we have checked that no error was returned.
-    let private_commitment = private_commitment.map(Option::unwrap);
+    let private_commitment: [Integer; M] =
+        crate::utils::array_try_map([(); M], |()| phi.random_below_ref(rng))
+            .map_err(Reason::RandomBelow)?;
     let commitment = private_commitment.clone().map(|a| {
         if let Some(crt) = &data.crt {
             crt.exp(&data.t, &crt.prepare_exponent(&a))

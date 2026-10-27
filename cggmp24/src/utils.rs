@@ -10,6 +10,10 @@ use round_based::{MsgId, PartyIndex};
 
 use crate::security_level::SecurityLevel;
 
+mod array_try_map;
+
+pub use self::array_try_map::array_try_map;
+
 /// Converts `&Scalar<E>` into Integer
 pub fn scalar_to_pm_bignumber<E: Curve>(scalar: impl AsRef<Scalar<E>>) -> Integer {
     let q = Integer::curve_order::<E>();

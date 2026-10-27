@@ -5,6 +5,10 @@ use std::sync::Arc;
 use fast_paillier::backend::Integer;
 use generic_ec::Scalar;
 
+mod array_try_map;
+
+pub use self::array_try_map::array_try_map;
+
 /// Auxiliary data known to both prover and verifier
 #[cfg_attr(
     feature = "__internal_doctest",

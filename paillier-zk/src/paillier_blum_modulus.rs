@@ -241,20 +241,9 @@ pub mod interactive {
         Data { n }: Data,
         rng: &mut R,
     ) -> Result<Challenge<M>, Error> {
-        // try_map is unstable, so we do a dirty workaround
-        let mut error = None;
-        let ys = [(); M].map(|()| match Integer::sample_in_mult_group_of(rng, n) {
-            Ok(x) => Some(x),
-            Err(err) => {
-                error = Some(err);
-                None
-            }
-        });
-        if let Some(err) = error {
-            return Err(ErrorReason::InvalidN(err).into());
-        }
-        // If `error` is `None`, then all `ys` are guaranteed to be `Some(_)` by construction
-        let ys = ys.map(Option::unwrap);
+        let ys: [Integer; M] =
+            crate::common::array_try_map([(); M], |()| Integer::sample_in_mult_group_of(rng, n))
+                .map_err(ErrorReason::InvalidN)?;
         Ok(Challenge { ys })
     }
 }
