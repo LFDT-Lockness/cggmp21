@@ -175,12 +175,23 @@ define_security_level!(SecurityLevel192 {
     m: 128,
 });
 
-/// Checks that public paillier key meets security level constraints
-pub(crate) fn validate_public_paillier_key_size<L: SecurityLevel>(N: &Integer) -> bool {
-    N.significant_bits() >= u64::from(L::RSA_PUBKEY_BITLEN)
+/// Validates that the input is an odd positive integer in the range as required by the security
+/// level
+///
+/// **Does not** check whether it's a composite number of two large primes
+pub(crate) fn validate_public_paillier_in_range<L: SecurityLevel>(N: &Integer) -> bool {
+    !N.is_even()
+        && N.cmp0().is_gt()
+        && u64::from(L::RSA_PUBKEY_BITLEN) <= N.significant_bits()
+        && N.significant_bits() <= u64::from(L::RSA_PUBKEY_BITLEN) + 1
 }
 
-/// Checks that a prime, that is a part of secret paillier key, meets security level constraints
+/// Validates that the input is an odd positive integer in the range as required by the security
+/// level
+///
+/// **Does not** check if integer is actually a prime.
 pub(crate) fn validate_secret_paillier_prime_size<L: SecurityLevel>(prime: &Integer) -> bool {
-    prime.significant_bits() >= u64::from(L::RSA_PRIME_BITLEN)
+    !prime.is_even()
+        && prime.cmp0().is_gt()
+        && prime.significant_bits() == u64::from(L::RSA_PRIME_BITLEN)
 }

@@ -11,7 +11,7 @@ struct DummyLevel;
 define_security_level!(DummyLevel {
     kappa_bits: 32,
     rsa_prime_bitlen: 100,
-    rsa_pubkey_bitlen: 100,
+    rsa_pubkey_bitlen: 199,
     epsilon: 64,
     ell: 128,
     ell_prime: 128,

@@ -93,27 +93,31 @@ impl<L: SecurityLevel> Validate for DirtyAuxInfo<L> {
 
     fn is_valid(&self) -> Result<(), InvalidKeyShare> {
         if self.pedersen_params.iter().any(|p| {
-            !p.s.gcd_ref(&p.hat_N).is_one()
-                || !p.t.gcd_ref(&p.hat_N).is_one()
+            let hat_N_minus_one = &p.hat_N - 1;
+            !p.s.in_mult_group_of(&p.hat_N)
+                || !p.t.in_mult_group_of(&p.hat_N)
+                // s,t != ±1 mod hat_N
                 || p.s.is_one()
                 || p.t.is_one()
+                || p.s == hat_N_minus_one
+                || p.t == hat_N_minus_one
         }) {
-            return Err(InvalidKeyShareReason::StGcdN.into());
+            return Err(InvalidKeyShareReason::InvalidStn.into());
         }
 
         if [&self.p, &self.q]
             .iter()
             .any(|prime| !crate::security_level::validate_secret_paillier_prime_size::<L>(prime))
         {
-            return Err(InvalidKeyShareReason::PaillierSkTooSmall.into());
+            return Err(InvalidKeyShareReason::PaillierSkSize.into());
         }
 
         if let Some(N) = self
             .N
             .iter()
-            .find(|N| !crate::security_level::validate_public_paillier_key_size::<L>(N))
+            .find(|N| !crate::security_level::validate_public_paillier_in_range::<L>(N))
         {
-            return Err(InvalidKeyShareReason::PaillierPkTooSmall {
+            return Err(InvalidKeyShareReason::PaillierPkSize {
                 required: L::RSA_PUBKEY_BITLEN,
                 actual: N.significant_bits(),
             }
@@ -121,9 +125,9 @@ impl<L: SecurityLevel> Validate for DirtyAuxInfo<L> {
         }
 
         if let Some(params) = self.pedersen_params.iter().find(|params| {
-            !crate::security_level::validate_public_paillier_key_size::<L>(&params.hat_N)
+            !crate::security_level::validate_public_paillier_in_range::<L>(&params.hat_N)
         }) {
-            return Err(InvalidKeyShareReason::PedersenModuleTooSmall {
+            return Err(InvalidKeyShareReason::PedersenModuleSize {
                 required: L::RSA_PUBKEY_BITLEN,
                 actual: params.hat_N.significant_bits(),
             }
@@ -403,14 +407,30 @@ enum InvalidKeyShareReason {
     AuxLen,
     #[error("N_i != p q")]
     PrimesMul,
-    #[error("gcd(s_j, N_j) != 1 or gcd(t_j, N_j) != 1")]
-    StGcdN,
-    #[error("paillier secret key doesn't match security level (primes are too small)")]
-    PaillierSkTooSmall,
-    #[error("paillier public key of one of the signers doesn't match security level: required bit length = {required}, actual = {actual}")]
-    PaillierPkTooSmall { required: u32, actual: u64 },
-    #[error("pedersen module of one of the signers doesn't match security level: required bit length = {required}, actual = {actual}")]
-    PedersenModuleTooSmall { required: u32, actual: u64 },
+    #[error(
+        "s,t,hat_N are invalid: it must hold that s,t are in mult group of hat_N, and \
+        s,t != ±1 mod hat_N"
+    )]
+    InvalidStn,
+    #[error(
+        "paillier secret key size doesn't match security level (primes are too small, too large, \
+        negative or even)"
+    )]
+    PaillierSkSize,
+    #[error(
+        "paillier public key of one of the signers doesn't match security level: it must be \
+        positive odd number with bitlen from {min_size} to {max_size}",
+        min_size = required,
+        max_size = required + 1,
+    )]
+    PaillierPkSize { required: u32, actual: u64 },
+    #[error(
+        "pedersen module of one of the signers doesn't match security level: it must be \
+        positive odd number with bitlen from {min_size} to {max_size}",
+        min_size = required,
+        max_size = required + 1,
+    )]
+    PedersenModuleSize { required: u32, actual: u64 },
     #[error("couldn't build a multiexp table")]
     BuildMultiexpTable,
     #[error("provided index `i` does not correspond to an index of the signer at key generation")]

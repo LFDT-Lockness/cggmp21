@@ -1,7 +1,7 @@
 //! Пprm or Rprm in the paper. Proof that s ⋮ t modulo N. Non-interactive
 //! version only.
 use digest::Digest;
-use paillier_zk::backend::Integer;
+use paillier_zk::{backend::Integer, fast_paillier};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use thiserror::Error;
@@ -89,7 +89,9 @@ pub fn prove<const M: usize, D: Digest>(
     phi: &Integer,
     lambda: &Integer,
 ) -> Result<Proof<M>, ZkError> {
-    let private_commitment = [(); M].map(|()| phi.random_below_ref(rng));
+    let private_commitment: [Integer; M] =
+        crate::utils::array_try_map([(); M], |()| phi.random_below_ref(rng))
+            .map_err(Reason::RandomBelow)?;
     let commitment = private_commitment.clone().map(|a| {
         if let Some(crt) = &data.crt {
             crt.exp(&data.t, &crt.prepare_exponent(&a))
@@ -162,6 +164,8 @@ pub struct ZkError(#[from] Reason);
 enum Reason {
     #[error("pow mod undefined")]
     PowMod,
+    #[error("private_commitment: random_below: {0}")]
+    RandomBelow(fast_paillier::backend::InvalidInput),
 }
 
 /// Witness that proof is invalid
@@ -182,14 +186,14 @@ mod test {
         let mut rng = rand_dev::DevRng::new();
         let shared_state = "shared state";
 
-        let p = utils::generate_blum_prime(&mut rng, 256);
-        let q = utils::generate_blum_prime(&mut rng, 256);
+        let p = utils::generate_blum_prime(&mut rng, 256).unwrap();
+        let q = utils::generate_blum_prime(&mut rng, 256).unwrap();
         let n_crt = paillier_zk::fast_paillier::utils::CrtExp::build_n(&p, &q).unwrap();
         let n = &p * &q;
         let phi = (&p - 1u8) * (&q - 1u8);
 
-        let r = Integer::sample_in_mult_group_of(&mut rng, &n);
-        let lambda = phi.random_below_ref(&mut rng);
+        let r = Integer::sample_in_mult_group_of(&mut rng, &n).unwrap();
+        let lambda = phi.random_below_ref(&mut rng).unwrap();
         let t = r.square().modulo(&n);
         let s = t.pow_mod_ref(&lambda, &n).unwrap();
 
@@ -211,14 +215,14 @@ mod test {
         let mut rng = rand_dev::DevRng::new();
         let shared_state = "shared state";
 
-        let p = utils::generate_blum_prime(&mut rng, 256);
-        let q = utils::generate_blum_prime(&mut rng, 256);
+        let p = utils::generate_blum_prime(&mut rng, 256).unwrap();
+        let q = utils::generate_blum_prime(&mut rng, 256).unwrap();
         let n_crt = paillier_zk::fast_paillier::utils::CrtExp::build_n(&p, &q).unwrap();
         let n = &p * &q;
         let phi = (&p - 1u8) * (&q - 1u8);
 
-        let r = Integer::sample_in_mult_group_of(&mut rng, &n);
-        let lambda = phi.random_below_ref(&mut rng);
+        let r = Integer::sample_in_mult_group_of(&mut rng, &n).unwrap();
+        let lambda = phi.random_below_ref(&mut rng).unwrap();
         let t = r.square().modulo(&n);
         let correct_s = t.pow_mod_ref(&lambda, &n).unwrap();
         let s = (correct_s + 1u8).modulo(&n);

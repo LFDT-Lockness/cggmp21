@@ -51,7 +51,7 @@
 //! let a = Scalar::random(&mut rng);
 //! let pdata = p::PrivateData {
 //!     plaintext: &Integer::from_rng_half_pm(&mut rng, &(Integer::one() << security.l)),
-//!     nonce: &Integer::sample_in_mult_group_of(&mut rng, key.n()),
+//!     nonce: &Integer::sample_in_mult_group_of(&mut rng, key.n())?,
 //!     b: &Scalar::random(&mut rng),
 //! };
 //!
@@ -204,7 +204,7 @@ pub mod interactive {
 
     use crate::{
         common::{fail_if, fail_if_ne, InvalidProofReason},
-        BadExponent, Error,
+        BadExponent, Error, ErrorReason,
     };
 
     use crate::common::{IntegerExt, InvalidProof};
@@ -227,7 +227,8 @@ pub mod interactive {
 
         let alpha = Integer::from_rng_half_pm(rng, &two_to_l_plus_e);
         let mu = Integer::from_rng_half_pm(rng, &n_j_at_two_to_l);
-        let r = Integer::sample_in_mult_group_of(rng, data.key.n());
+        let r =
+            Integer::sample_in_mult_group_of(rng, data.key.n()).map_err(ErrorReason::InvalidN)?;
         let beta = Scalar::random(rng);
         let gamma = Integer::from_rng_half_pm(rng, &n_j_at_two_to_l_plus_e);
 
@@ -437,7 +438,7 @@ mod test {
         let a = Scalar::random(rng);
         let pdata = super::PrivateData {
             plaintext: &plaintext,
-            nonce: &Integer::sample_in_mult_group_of(rng, private_key.n()),
+            nonce: &Integer::sample_in_mult_group_of(rng, private_key.n()).unwrap(),
             b: &Scalar::random(rng),
         };
 

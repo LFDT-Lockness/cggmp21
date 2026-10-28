@@ -424,7 +424,7 @@ impl PregeneratedPrimes {
 /// Only to be used in the tests.
 pub fn generate_blum_prime(rng: &mut impl rand::RngCore, bits_size: u32) -> Integer {
     loop {
-        let n: Integer = Integer::generate_prime(rng, bits_size);
+        let n: Integer = Integer::generate_prime(rng, bits_size).unwrap();
         if n.mod_u(4) == 3 {
             break n;
         }

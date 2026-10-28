@@ -66,7 +66,7 @@
 //!
 //! // C is some number encrypted using key_j. Neither of parties
 //! // need to know the plaintext
-//! let ciphertext_c = Integer::sample_in_mult_group_of(&mut rng, &key_j.nn());
+//! let ciphertext_c = Integer::sample_in_mult_group_of(&mut rng, &key_j.nn())?;
 //!
 //! // 2. Setup: prover prepares all plaintexts
 //!
@@ -279,7 +279,7 @@ pub mod interactive {
     use rand_core::RngCore;
 
     use crate::common::{fail_if, fail_if_ne, IntegerExt, InvalidProof, InvalidProofReason};
-    use crate::Error;
+    use crate::{Error, ErrorReason};
 
     use super::*;
 
@@ -299,8 +299,10 @@ pub mod interactive {
 
         let alpha = Integer::from_rng_half_pm(&mut rng, &two_to_l_e);
         let beta = Integer::from_rng_half_pm(&mut rng, &two_to_l_prime_e);
-        let r = Integer::sample_in_mult_group_of(&mut rng, data.key_j.n());
-        let r_y = Integer::sample_in_mult_group_of(&mut rng, data.key_i.n());
+        let r = Integer::sample_in_mult_group_of(&mut rng, data.key_j.n())
+            .map_err(ErrorReason::InvalidN)?;
+        let r_y = Integer::sample_in_mult_group_of(&mut rng, data.key_i.n())
+            .map_err(ErrorReason::InvalidN)?;
         let gamma = Integer::from_rng_half_pm(&mut rng, &hat_n_at_two_to_l_e);
         let delta = Integer::from_rng_half_pm(&mut rng, &hat_n_at_two_to_l_e);
         let m = Integer::from_rng_half_pm(&mut rng, &hat_n_at_two_to_l);
