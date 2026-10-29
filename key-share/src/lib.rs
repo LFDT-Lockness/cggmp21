@@ -279,6 +279,7 @@ impl<E: Curve> ValidateFromParts<(u16, DirtyKeyInfo<E>, NonZero<SecretScalar<E>>
     fn validate_parts(
         (i, key_info, x): &(u16, DirtyKeyInfo<E>, NonZero<SecretScalar<E>>),
     ) -> Result<(), Self::Error> {
+        key_info.is_valid()?;
         let party_public_share = key_info
             .public_shares
             .get(usize::from(*i))
