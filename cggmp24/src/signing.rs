@@ -1598,7 +1598,7 @@ where
     /// Verifies that signature matches specified public key and message
     pub fn verify(
         &self,
-        public_key: &Point<E>,
+        public_key: &NonZero<Point<E>>,
         message: &dyn AnyDataToSign<E>,
     ) -> Result<(), InvalidSignature> {
         let r = (Point::generator() * message.to_scalar() + public_key * self.r) * self.s.invert();
