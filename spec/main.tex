@@ -2216,17 +2216,13 @@ The signing protocol has two parts: one that takes the output from the presignat
 
 \item
 \begin{inlineAlgorithm}
-\algoName{$\fn{issue\_partial\_signature}((\Gamma, \tilde k_i, \tilde \chi_i), m, \var{shift}) \to (r, \sigma_i)$}
+\algoName{$\fn{issue\_partial\_signature}((\Gamma, \tilde k_i, \tilde \chi_i), m) \to (r, \sigma_i)$}
 \algoInputsList{
     \item presignature $(\Gamma, \tilde k_i, \tilde \chi_i) \in (\E, \Z_q, \Z_q)$,
     \item a hashed message $m \in \Z_q$,
-    \item if HD wallets support is enabled, additive $\var{shift} \in \Z_q$ ($\var{shift} = 0$ disables HD derivation)
 }
 \algoOutputs{partial signature $(r, \sigma_i) \in (\Z_q, \Z_q)$}
 \begin{algorithmic}[1]
-\If{HD-wallets support enabled}
-    \State Set $\tilde \chi_i := \tilde \chi_i + \tilde k_i \cdot \var{shift} \bmod q$
-\EndIf
 \State Set $r = \affineX{\Gamma}$ and $\sigma_i = \tilde k_i m + r \tilde \chi_i \bmod q$
 \State \Return $(r, \sigma_i)$
 \end{algorithmic}
