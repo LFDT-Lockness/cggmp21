@@ -341,7 +341,7 @@ dependencies = [
  "hd-wallet",
  "hex",
  "key-share",
- "rand_core",
+ "rand_core 0.6.4",
  "round-based",
  "serde",
  "serde_with",
