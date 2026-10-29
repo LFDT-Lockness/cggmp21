@@ -1325,6 +1325,7 @@ where
     // Step 2
     tracer.stage("Compute Gamma, Delta_i, delta_i, chi_i");
     let Gamma = Gamma_i + round2_msgs.iter().map(|msg| msg.Gamma).sum::<Point<E>>();
+    let Gamma = NonZero::from_point(Gamma).ok_or(Bug::Zero(BugSource::Gamma))?;
     let Delta_i = Gamma * &k_i;
 
     let alpha_sum =
@@ -1437,8 +1438,6 @@ where
 
     let tilde_k_i = SecretScalar::new(&mut (k_i * delta_inv));
     let tilde_chi_i = SecretScalar::new(&mut (chi_i * delta_inv));
-
-    let Gamma = NonZero::from_point(Gamma).ok_or(Bug::Zero(BugSource::Gamma))?;
 
     let commitments = round3_msgs
         .iter_including_me(&my_round3_msg)
