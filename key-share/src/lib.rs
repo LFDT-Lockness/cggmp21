@@ -605,7 +605,7 @@ pub fn reconstruct_secret_key<E: Curve>(
         .into());
     }
 
-    if let Some(VssSetup { I, .. }) = vss {
+    let sk = if let Some(VssSetup { I, .. }) = vss {
         let S = key_shares.iter().map(|s| s.as_ref().i).collect::<Vec<_>>();
         let I = crate::utils::subset(&S, I).ok_or(ReconstructErrorReason::Subset)?;
         let lagrange_coefficients =
@@ -616,14 +616,18 @@ pub fn reconstruct_secret_key<E: Curve>(
                 Some(acc + lambda_j? * &key_share_j.as_ref().x)
             })
             .ok_or(ReconstructErrorReason::Interpolation)?;
-        Ok(SecretScalar::new(&mut sk))
+        SecretScalar::new(&mut sk)
     } else {
         let mut sk = key_shares
             .iter()
             .map(|s| &s.as_ref().x)
             .fold(Scalar::zero(), |acc, x_j| acc + x_j);
-        Ok(SecretScalar::new(&mut sk))
+        SecretScalar::new(&mut sk)
+    };
+    if Point::generator() * &sk != pk {
+        return Err(ReconstructErrorReason::SkDoesntMatchPk.into());
     }
+    Ok(sk)
 }
 
 /// Error indicating that [key reconstruction](reconstruct_secret_key) failed
@@ -653,6 +657,10 @@ enum ReconstructErrorReason {
     Subset,
     #[displaydoc("interpolation failed (seems like a bug)")]
     Interpolation,
+    #[displaydoc(
+        "reconstructed secret key does not match the public key: inconsistent key shares provided"
+    )]
+    SkDoesntMatchPk,
 }
 
 #[cfg(feature = "spof")]
