@@ -16,7 +16,7 @@ use crate::{
     errors::IoError,
     key_share::{CoreKeyShare, DirtyCoreKeyShare, DirtyKeyInfo, Validate, VssSetup},
     security_level::SecurityLevel,
-    utils, ExecutionId,
+    utils, ExecutionId, InvalidInput,
 };
 
 use super::{Bug, KeygenAborted, KeygenError};
@@ -151,6 +151,17 @@ where
     M: Mpc<ProtocolMessage = Msg<E, L, D>>,
 {
     tracer.protocol_begins();
+
+    // Validate inputs
+    if n <= 1 {
+        return Err(InvalidInput::TooFewParties { n }.into());
+    }
+    if !(i < n) {
+        return Err(InvalidInput::OwnIndex { i, n }.into());
+    }
+    if !(2 <= t && t <= n) {
+        return Err(InvalidInput::InvalidThreshold { t, n }.into());
+    }
 
     tracer.stage("Setup networking");
     let MpcParty { delivery, .. } = party.into_party();

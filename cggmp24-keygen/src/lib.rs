@@ -306,6 +306,7 @@ crate::errors::impl_from! {
         err: KeygenAborted => KeygenError(Reason::Aborted(err)),
         err: IoError => KeygenError(Reason::IoError(err)),
         err: Bug => KeygenError(Reason::Bug(err)),
+        err: InvalidInput => KeygenError(Reason::InvalidInput(err)),
     }
 }
 
@@ -318,8 +319,10 @@ enum Reason {
     #[displaydoc("i/o error")]
     IoError(#[cfg_attr(feature = "std", source)] IoError),
     /// Bug occurred
-    #[displaydoc("bug occurred")]
+    #[displaydoc("bug occurred: {0}")]
     Bug(Bug),
+    #[displaydoc("invalid input")]
+    InvalidInput(#[cfg_attr(feature = "std", source)] InvalidInput),
 }
 
 impl From<KeygenAborted> for Reason {
@@ -363,6 +366,19 @@ enum Bug {
     ZeroShare,
     #[displaydoc("shared public key is zero - probability of that is negligible")]
     ZeroPk,
+}
+
+#[derive(Debug, displaydoc::Display)]
+#[cfg_attr(feature = "std", derive(thiserror::Error))]
+enum InvalidInput {
+    #[displaydoc("too few parties n={n}, at least 2 parties are required")]
+    TooFewParties { n: u16 },
+    #[displaydoc("own index is out of bounds: i={i}, n={n}; it must be that i < n")]
+    OwnIndex { i: u16, n: u16 },
+    #[displaydoc(
+        "invalid threshold t={t} for number of parties n={n}; it must be that 2 <= t <= n"
+    )]
+    InvalidThreshold { t: u16, n: u16 },
 }
 
 /// Distributed key generation protocol

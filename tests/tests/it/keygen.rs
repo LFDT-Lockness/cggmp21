@@ -174,3 +174,71 @@ pub(crate) fn validate_keygen_output<E: generic_ec::Curve, Hd: cggmp24_tests::Op
     let sk = reconstruct_secret_key(&t_shares).unwrap();
     assert_eq!(Point::generator() * sk, key_shares[0].shared_public_key);
 }
+
+#[test]
+fn threshold_keygen_validates_inputs() {
+    use cggmp24::supported_curves::Secp256k1 as E;
+
+    let mut rng = DevRng::new();
+    let eid: [u8; 32] = rng.gen();
+    let eid = ExecutionId::new(&eid);
+
+    #[rustfmt::skip]
+    let test_suites = [
+        (0, 1, 3, "KeygenError(InvalidInput(InvalidThreshold { t: 1, n: 3 }))"),
+        (0, 2, 1, "KeygenError(InvalidInput(TooFewParties { n: 1 }))"),
+        (3, 2, 3, "KeygenError(InvalidInput(OwnIndex { i: 3, n: 3 }))"),
+    ];
+    for (i, t, n, expected_error) in test_suites {
+        let err = round_based::sim::run(1, |_i, party| {
+            let mut rng = rng.fork();
+            async move {
+                cggmp24::keygen::<E>(eid, i, n)
+                    .set_threshold(t)
+                    .start(&mut rng, party)
+                    .await
+            }
+        })
+        .unwrap()
+        .into_vec()
+        .pop()
+        .expect("there must be exactly one item in the simulation output")
+        .map(|_| {
+            // Ignore the protocol output if it succeeded
+        })
+        .expect_err("protocol must have aborted");
+
+        assert_eq!(format!("{err:?}"), expected_error);
+    }
+}
+
+#[test]
+fn nonthreshold_keygen_validates_inputs() {
+    use cggmp24::supported_curves::Secp256k1 as E;
+
+    let mut rng = DevRng::new();
+    let eid: [u8; 32] = rng.gen();
+    let eid = ExecutionId::new(&eid);
+
+    #[rustfmt::skip]
+    let test_suites = [
+        (0, 1, "KeygenError(InvalidInput(TooFewParties { n: 1 }))"),
+        (3, 3, "KeygenError(InvalidInput(OwnIndex { i: 3, n: 3 }))"),
+    ];
+    for (i, n, expected_error) in test_suites {
+        let err = round_based::sim::run(1, |_i, party| {
+            let mut rng = rng.fork();
+            async move { cggmp24::keygen::<E>(eid, i, n).start(&mut rng, party).await }
+        })
+        .unwrap()
+        .into_vec()
+        .pop()
+        .expect("there must be exactly one item in the simulation output")
+        .map(|_| {
+            // Ignore the protocol output if it succeeded
+        })
+        .expect_err("protocol must have aborted");
+
+        assert_eq!(format!("{err:?}"), expected_error);
+    }
+}
