@@ -464,11 +464,11 @@ where
                 let errors = vec![
                     "Err(SigningError(Aborted(EncProofOfK([(\
                         AbortBlame { faulty_party: 0, data_message: 0, proof_message: 2 }, \
-                        InvalidProof(EqualityCheck(5))\
+                        InvalidProof(EqualityCheck(7))\
                     )]))))",
                     "Err(SigningError(Aborted(EncProofOfK([(\
                         AbortBlame { faulty_party: 0, data_message: 1, proof_message: 3 }, \
-                        InvalidProof(EqualityCheck(5))\
+                        InvalidProof(EqualityCheck(7))\
                     )]))))",
                 ];
                 (msg, errors)
@@ -480,11 +480,11 @@ where
                 let errors = vec![
                     "Err(SigningError(Aborted(EncProofOfK([(\
                         AbortBlame { faulty_party: 0, data_message: 0, proof_message: 2 }, \
-                        InvalidProof(EqualityCheck(5))\
+                        InvalidProof(EqualityCheck(7))\
                     )]))))",
                     "Err(SigningError(Aborted(EncProofOfK([(\
                         AbortBlame { faulty_party: 0, data_message: 1, proof_message: 3 }, \
-                        InvalidProof(EqualityCheck(5))\
+                        InvalidProof(EqualityCheck(7))\
                     )]))))",
                 ];
                 (msg, errors)
@@ -514,11 +514,11 @@ where
                 let errors = vec![
                     "Err(SigningError(Aborted(InvalidPsi([(\
                         AbortBlame { faulty_party: 0, data_message: 14, proof_message: 0 }, \
-                        (None, Some(InvalidProof(EqualityCheck(10))), None)\
+                        (None, Some(InvalidProof(EqualityCheck(14))), None)\
                     )]))))",
                     "Err(SigningError(Aborted(InvalidPsi([(\
                         AbortBlame { faulty_party: 0, data_message: 15, proof_message: 1 }, \
-                        (None, Some(InvalidProof(EqualityCheck(10))), None)\
+                        (None, Some(InvalidProof(EqualityCheck(14))), None)\
                     )]))))",
                 ];
                 (msg, errors)
@@ -530,11 +530,11 @@ where
                 let errors = vec![
                     "Err(SigningError(Aborted(InvalidPsi([(\
                         AbortBlame { faulty_party: 0, data_message: 14, proof_message: 0 }, \
-                        (None, None, Some(InvalidProof(EqualityCheck(10))))\
+                        (None, None, Some(InvalidProof(EqualityCheck(14))))\
                     )]))))",
                     "Err(SigningError(Aborted(InvalidPsi([(\
                         AbortBlame { faulty_party: 0, data_message: 15, proof_message: 1 }, \
-                        (None, None, Some(InvalidProof(EqualityCheck(10))))\
+                        (None, None, Some(InvalidProof(EqualityCheck(14))))\
                     )]))))",
                 ];
                 (msg, errors)
