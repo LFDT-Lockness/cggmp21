@@ -82,3 +82,29 @@ pub mod blockchains {
         }
     }
 }
+
+/// Uses rust-crypto's `p384` lib to verify the signature
+pub struct P384;
+impl ExternalVerifier<generic_ec::curves::Secp384r1> for P384 {
+    fn verify(
+        public_key: &Point<generic_ec::curves::Secp384r1>,
+        signature: &Signature<generic_ec::curves::Secp384r1>,
+        message: &[u8],
+    ) -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use generic_ec::curves::secp384r1::E;
+        use p384::ecdsa::{signature::Verifier as _, VerifyingKey};
+
+        let verifying_key = VerifyingKey::from_sec1_bytes(&public_key.to_bytes(false))?;
+        let signature = p384::ecdsa::Signature::from_slice(&{
+            let mut bytes = vec![0u8; Signature::<E>::serialized_len()];
+            signature.write_to_slice(&mut bytes);
+            bytes
+        })
+        .context("malformed signature")?;
+        verifying_key
+            .verify(message, &signature)
+            .context("verification failed")?;
+        Ok(())
+    }
+}

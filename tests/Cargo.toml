@@ -44,6 +44,8 @@ starknet-core = { version = "0.6" }
 starknet-accounts = { version = "0.5" }
 starknet-providers = { version = "0.6" }
 starknet-signers = { version = "0.4" }
+p384 = { version = "0.14", features = ["ecdsa"] }
+
 url = "2.4"
 
 thiserror.workspace = true

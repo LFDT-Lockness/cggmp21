@@ -40,7 +40,7 @@ where
 
     let mut original_message_to_sign = [0u8; 100];
     rng.fill_bytes(&mut original_message_to_sign);
-    let message_to_sign = DataToSign::digest::<Sha256>(&original_message_to_sign);
+    let message_to_sign = DataToSign::digest::<E::Digest>(&original_message_to_sign);
 
     let optional_hd = Hd::generate_derivation_path(&mut rng);
 
