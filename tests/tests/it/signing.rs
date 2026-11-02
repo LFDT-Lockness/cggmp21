@@ -135,7 +135,7 @@ where
     for (i, (_, commitment)) in presigs.iter().enumerate() {
         assert_eq!(presigs[0].1, *commitment, "cmp(0, {i})")
     }
-    let (_, commitments) = presigs[0].clone();
+    let commitments = presigs[0].1.clone();
 
     let partial_signatures = presigs
         .into_iter()

@@ -175,11 +175,22 @@ impl<E: Curve> AnyDataToSign<E> for PrehashedDataToSign<E> {
     }
 }
 
-/// Presignature, can be used to issue a [partial signature](PartialSignature) without interacting with other signers
+/// Presignature, can be used to issue a [partial signature](PartialSignature) without interacting
+/// with other signers
 ///
-/// [Threshold](crate::key_share::AnyKeyShare::min_signers) amount of partial signatures (from different signers) can be [combined](PartialSignature::combine) into regular signature
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(bound = "")]
+/// [Threshold](crate::key_share::AnyKeyShare::min_signers) amount of partial signatures (from
+/// different signers) can be [combined](PartialSignature::combine) into regular signature
+///
+/// Presignature intentionally does not implement `Clone`, `Serialize`, and `Deserialize` traits.
+/// Signing with [`Presignature::issue_partial_signature`] consumes the presignature, making it
+/// impossible to use again. Reusing the same presignature to sign two different messages **breaks
+/// security of the protocol** by leaking the private key.
+///
+/// However, if you do need to (de)serialize the presignature (e.g. if you want to store it
+/// externally), you can enable `insecure-possible-presignature-reuse` feature and convert the
+/// presignature into [`PresignatureOnWire`] by calling [`Presignature::dangerous_to_wire`] and then
+/// convert it back via [`Presignature::dangerous_from_wire`]. You must ensure that presignature is
+/// never reused.
 pub struct Presignature<E: Curve> {
     /// $\Gamma$ component of presignature
     pub Gamma: NonZero<Point<E>>,
@@ -187,6 +198,21 @@ pub struct Presignature<E: Curve> {
     pub tilde_k: SecretScalar<E>,
     /// $\tilde \chi_i$ component of presignature
     pub tilde_chi: SecretScalar<E>,
+}
+
+/// [Presignature] that can be serialized/deserialized and cloned
+///
+///
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(bound = "")]
+#[cfg(feature = "insecure-possible-presignature-reuse")]
+pub struct PresignatureOnWire<E: Curve> {
+    /// $\Gamma$ component of presignature
+    Gamma: NonZero<Point<E>>,
+    /// $\tilde k_i$ component of presignature
+    tilde_k: SecretScalar<E>,
+    /// $\tilde \chi_i$ component of presignature
+    tilde_chi: SecretScalar<E>,
 }
 
 /// Public part of the presignature that can be used to verify partial signatures from other parties
@@ -1527,6 +1553,37 @@ where
         let m = message_to_sign.to_scalar();
         let sigma_i = self.tilde_k.as_ref() * m + r * self.tilde_chi.as_ref();
         PartialSignature { sigma: sigma_i }
+    }
+
+    /// Converts presignature to its [wire representation](PresignatureOnWire) that can be
+    /// serialized and cloned
+    ///
+    /// **Dangerous:** while [`Presignature`] ensures that it's never reused on API level,
+    /// converting to [`PresignatureOnWire`] **removes this guarantee**: the latter can be cloned,
+    /// serialized and deserialized. Make sure you never reuse the same presignature to sign
+    /// two different messages, otherwise **the private key is leaked**.
+    #[cfg(feature = "insecure-possible-presignature-reuse")]
+    pub fn dangerous_to_wire(self) -> PresignatureOnWire<E> {
+        PresignatureOnWire {
+            Gamma: self.Gamma,
+            tilde_k: self.tilde_k,
+            tilde_chi: self.tilde_chi,
+        }
+    }
+
+    /// Converts wire representation back into the presignature
+    ///
+    /// **Dangerous:** while [`Presignature`] ensures that it's never reused on API level,
+    /// converting to [`PresignatureOnWire`] **removes this guarantee**: the latter can be cloned,
+    /// serialized and deserialized. Make sure you never reuse the same presignature to sign
+    /// two different messages, otherwise **the private key is leaked**.
+    #[cfg(feature = "insecure-possible-presignature-reuse")]
+    pub fn dangerous_from_wire(wire: PresignatureOnWire<E>) -> Self {
+        Self {
+            Gamma: wire.Gamma,
+            tilde_k: wire.tilde_k,
+            tilde_chi: wire.tilde_chi,
+        }
     }
 }
 

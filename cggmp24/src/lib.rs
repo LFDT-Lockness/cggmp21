@@ -434,11 +434,15 @@ mod tests {
     use crate::security_level::SecurityLevel;
 
     macro_rules! ensure_certain_types_impl_serde {
-        ($($type:ty),+,) => {
+        ($(
+            $(#[$($attr:meta)+])?
+            $type:ty
+        ),+,) => {
             fn impls_serde<T: Serialize + DeserializeOwned>() {}
 
             #[allow(dead_code)]
             fn ensure_types_impl_serde<E: Curve, L: SecurityLevel, D: Digest>() {$(
+                $(#[$($attr)+])?
                 impls_serde::<$type>();
             )+}
         }
@@ -459,7 +463,8 @@ mod tests {
         crate::key_refresh::msg::Msg<D, L>,
 
         crate::signing::msg::Msg<E, D>,
-        crate::signing::Presignature<E>,
+        #[cfg(feature = "insecure-possible-presignature-reuse")]
+        crate::signing::PresignatureOnWire<E>,
         crate::signing::PresignaturePublicData<E>,
         crate::signing::PresignatureCommitment<E>,
         crate::signing::PartialSignature<E>,

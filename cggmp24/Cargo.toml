@@ -68,6 +68,10 @@ backend-num-bigint = ["paillier-zk/backend-num-bigint"]
 # for advanced users. Be sure you fully understand the implications if you enable this feature.
 insecure-assume-preimage-known = []
 
+# Exposes insecure API which does not prevent presignature reuse. Using the same presignature to sign 
+# two different messages leaks the private key.
+insecure-possible-presignature-reuse = []
+
 state-machine = ["cggmp24-keygen/state-machine"]
 
 [package.metadata.docs.rs]
