@@ -3,7 +3,6 @@
 /// Auxiliary info (re)generation protocol specific types
 mod aux_only;
 
-use digest::Digest;
 use rand_core::{CryptoRng, RngCore};
 use round_based::Mpc;
 use thiserror::Error;
@@ -11,8 +10,8 @@ use thiserror::Error;
 use crate::backend::Integer;
 use crate::utils;
 use crate::{
-    errors::IoError, key_share::AuxInfo, progress::Tracer, security_level::SecurityLevel,
-    utils::AbortBlame, ExecutionId,
+    errors::IoError, key_share::AuxInfo, progress::Tracer, suite::SecurityLevel, utils::AbortBlame,
+    ExecutionId,
 };
 
 #[doc(no_inline)]
@@ -27,7 +26,7 @@ pub mod msg {
 
 /// To speed up computations, it's possible to supply data to the algorithm
 /// generated ahead of time
-pub struct PregeneratedPrimes<L = crate::default_choice::SecurityLevel> {
+pub struct PregeneratedPrimes<L> {
     primes: [Integer; 4],
     _phantom: std::marker::PhantomData<L>,
 }
@@ -44,7 +43,7 @@ impl<L: SecurityLevel> TryFrom<[Integer; 4]> for PregeneratedPrimes<L> {
     fn try_from(primes: [Integer; 4]) -> Result<Self, Self::Error> {
         if primes
             .iter()
-            .any(|p| !crate::security_level::validate_secret_paillier_prime_size::<L>(p))
+            .any(|p| !crate::suite::validate_secret_paillier_prime_size::<L>(p))
         {
             Err(primes)
         } else {
@@ -126,11 +125,7 @@ impl<L> std::fmt::Debug for PregeneratedPrimes<L> {
 }
 
 /// Entry point for key refresh and auxiliary info generation.
-pub struct AuxInfoBuilder<'a, L, D = crate::default_choice::Digest>
-where
-    L: SecurityLevel,
-    D: Digest,
-{
+pub struct AuxInfoBuilder<'a, L: SecurityLevel> {
     i: u16,
     n: u16,
     execution_id: ExecutionId<'a>,
@@ -138,14 +133,9 @@ where
     tracer: Option<&'a mut dyn Tracer>,
     enforce_reliable_broadcast: bool,
     precompute_multiexp_tables: bool,
-    _digest: std::marker::PhantomData<D>,
 }
 
-impl<'a, L, D> AuxInfoBuilder<'a, L, D>
-where
-    L: SecurityLevel,
-    D: Digest,
-{
+impl<'a, L: SecurityLevel> AuxInfoBuilder<'a, L> {
     /// Build key aux info generation operation. Start it with [`start`](Self::start).
     ///
     /// PregeneratedPrimes can be obtained with [`PregeneratedPrimes::generate`]
@@ -163,7 +153,6 @@ where
             tracer: None,
             enforce_reliable_broadcast: true,
             precompute_multiexp_tables: false,
-            _digest: std::marker::PhantomData,
         }
     }
 
@@ -171,9 +160,7 @@ where
     pub async fn start<R, M>(self, rng: &mut R, party: M) -> Result<AuxInfo<L>, KeyRefreshError>
     where
         R: RngCore + CryptoRng,
-        M: Mpc<ProtocolMessage = aux_only::Msg<D, L>>,
-        L: SecurityLevel,
-        D: Digest + Clone + 'static,
+        M: Mpc<ProtocolMessage = aux_only::Msg<L>>,
     {
         aux_only::run_aux_gen(
             self.i,
@@ -198,36 +185,17 @@ where
         rng: &'a mut R,
     ) -> impl round_based::state_machine::StateMachine<
         Output = Result<AuxInfo<L>, KeyRefreshError>,
-        Msg = aux_only::Msg<D, L>,
+        Msg = aux_only::Msg<L>,
     > + 'a
     where
         R: RngCore + CryptoRng,
         L: SecurityLevel,
-        D: Digest<OutputSize = digest::typenum::U32> + Clone + 'static,
     {
         round_based::state_machine::wrap_protocol(|party| self.start(rng, party))
     }
 }
 
-impl<'a, L, D> AuxInfoBuilder<'a, L, D>
-where
-    L: SecurityLevel,
-    D: Digest,
-{
-    /// Specifies another hash function to use
-    pub fn set_digest<D2: Digest>(self) -> AuxInfoBuilder<'a, L, D2> {
-        AuxInfoBuilder {
-            i: self.i,
-            n: self.n,
-            execution_id: self.execution_id,
-            pregenerated: self.pregenerated,
-            tracer: self.tracer,
-            enforce_reliable_broadcast: self.enforce_reliable_broadcast,
-            precompute_multiexp_tables: self.precompute_multiexp_tables,
-            _digest: std::marker::PhantomData,
-        }
-    }
-
+impl<'a, L: SecurityLevel> AuxInfoBuilder<'a, L> {
     /// Sets a tracer that tracks progress of protocol execution
     pub fn set_progress_tracer(mut self, tracer: &'a mut dyn Tracer) -> Self {
         self.tracer = Some(tracer);

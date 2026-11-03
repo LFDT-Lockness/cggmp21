@@ -21,14 +21,16 @@ use thiserror::Error;
 use crate::errors::IoError;
 use crate::key_share::{InvalidKeyShare, KeyShare, PedersenParams, VssSetup};
 use crate::progress::Tracer;
-use crate::{security_level::SecurityLevel, utils, ExecutionId};
+use crate::{
+    suite::{SecurityLevel, Suite},
+    utils, ExecutionId,
+};
 
 use self::msg::*;
 
 /// A message digest that is guaranteed to have a known preimage, making it safe for signing.
 ///
-/// This struct wraps a scalar value ([`Scalar<E>`](Scalar)) that represents the cryptographic hash
-/// of a message. It is the primary and recommended type for all signing operations in this library.
+/// This struct is the primary and recommended type for all signing operations in this library.
 ///
 /// ## Purpose and Safety
 ///
@@ -41,21 +43,21 @@ use self::msg::*;
 /// This prevents a critical class of signature forgery attacks where an attacker provides a raw,
 /// maliciously crafted hash (refer to [`PrehashedDataToSign`] docs to learn more about this attack).
 #[derive(Debug, Clone, Copy)]
-pub struct DataToSign<E: Curve>(Scalar<E>);
+pub struct DataToSign<S: Suite>(Scalar<S::Curve>);
 
-impl<E: Curve> DataToSign<E> {
-    /// Construct a `DataToSign` by hashing `data` with algorithm `D`
-    pub fn digest<D: Digest>(data: &[u8]) -> Self {
-        DataToSign(Scalar::from_be_bytes_mod_order(D::digest(data)))
+impl<S: Suite> DataToSign<S> {
+    /// Construct a `DataToSign` by hashing `data` with algorithm appropriate for the suite `S`
+    pub fn digest(data: &[u8]) -> Self {
+        DataToSign(Scalar::from_be_bytes_mod_order(S::Digest::digest(data)))
     }
 
     /// Constructs a `DataToSign` from output of given digest
-    pub fn from_digest<D: Digest>(hash: D) -> Self {
+    pub fn from_digest(hash: S::Digest) -> Self {
         DataToSign(Scalar::from_be_bytes_mod_order(hash.finalize()))
     }
 
     /// Returns a scalar that represents a data to be signed
-    pub fn to_scalar(self) -> Scalar<E> {
+    pub fn to_scalar(self) -> Scalar<S::Curve> {
         self.0
     }
 }
@@ -117,18 +119,19 @@ impl<E: Curve> DataToSign<E> {
 /// different message. This is why **signing a hash without knowing its original message (preimage)
 /// is extremely dangerous** in this context.
 #[derive(Clone, Copy, Debug)]
-pub struct PrehashedDataToSign<E: Curve>(Scalar<E>);
+pub struct PrehashedDataToSign<S: Suite>(Scalar<S::Curve>);
 
-impl<E: Curve> PrehashedDataToSign<E> {
+impl<S: Suite> PrehashedDataToSign<S> {
     /// Constructs a `PrehashedDataToSign` from scalar
     ///
     /// `scalar` must be output of cryptographic hash function applied to original message to be signed
-    pub fn from_scalar(scalar: Scalar<E>) -> Self {
+    /// as it is required by the [`Suite`]
+    pub fn from_scalar(scalar: Scalar<S::Curve>) -> Self {
         Self(scalar)
     }
 
     /// Returns a scalar that represents a data to be signed
-    pub fn to_scalar(self) -> Scalar<E> {
+    pub fn to_scalar(self) -> Scalar<S::Curve> {
         self.0
     }
 
@@ -144,7 +147,7 @@ impl<E: Curve> PrehashedDataToSign<E> {
     ///    [`DataToSign`] when possible).
     /// 2. Can otherwise completely verify and trust the source of the prehashed data.
     #[cfg(feature = "insecure-assume-preimage-known")]
-    pub fn insecure_assume_preimage_known(self) -> DataToSign<E> {
+    pub fn insecure_assume_preimage_known(self) -> DataToSign<S> {
         DataToSign(self.0)
     }
 }
@@ -157,20 +160,20 @@ mod internal {
 ///
 /// This library accepts `&dyn AnyDataToSign` **only if** it doesn't matter for security whether
 /// original message is known or not.
-pub trait AnyDataToSign<E: Curve>: Send + Sync + internal::Sealed {
+pub trait AnyDataToSign<S: Suite>: Send + Sync + internal::Sealed {
     /// Returns a scalar that represents a data to be signed
-    fn to_scalar(&self) -> Scalar<E>;
+    fn to_scalar(&self) -> Scalar<S::Curve>;
 }
-impl<E: Curve> internal::Sealed for DataToSign<E> {}
-impl<E: Curve> internal::Sealed for PrehashedDataToSign<E> {}
+impl<S: Suite> internal::Sealed for DataToSign<S> {}
+impl<S: Suite> internal::Sealed for PrehashedDataToSign<S> {}
 
-impl<E: Curve> AnyDataToSign<E> for DataToSign<E> {
-    fn to_scalar(&self) -> Scalar<E> {
+impl<S: Suite> AnyDataToSign<S> for DataToSign<S> {
+    fn to_scalar(&self) -> Scalar<S::Curve> {
         self.0
     }
 }
-impl<E: Curve> AnyDataToSign<E> for PrehashedDataToSign<E> {
-    fn to_scalar(&self) -> Scalar<E> {
+impl<S: Suite> AnyDataToSign<S> for PrehashedDataToSign<S> {
+    fn to_scalar(&self) -> Scalar<S::Curve> {
         self.0
     }
 }
@@ -191,13 +194,13 @@ impl<E: Curve> AnyDataToSign<E> for PrehashedDataToSign<E> {
 /// presignature into [`PresignatureOnWire`] by calling [`Presignature::dangerous_to_wire`] and then
 /// convert it back via [`Presignature::dangerous_from_wire`]. You must ensure that presignature is
 /// never reused.
-pub struct Presignature<E: Curve> {
+pub struct Presignature<S: Suite> {
     /// $\Gamma$ component of presignature
-    pub Gamma: NonZero<Point<E>>,
+    pub Gamma: NonZero<Point<S::Curve>>,
     /// $\tilde k_i$ component of presignature
-    pub tilde_k: SecretScalar<E>,
+    pub tilde_k: SecretScalar<S::Curve>,
     /// $\tilde \chi_i$ component of presignature
-    pub tilde_chi: SecretScalar<E>,
+    pub tilde_chi: SecretScalar<S::Curve>,
 }
 
 /// [Presignature] that can be serialized/deserialized and cloned
@@ -244,19 +247,19 @@ pub struct PresignatureCommitment<E: Curve> {
 /// Threshold amount of partial signatures can be combined into a regular signature using [`PartialSignature::combine`]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct PartialSignature<E: Curve> {
+pub struct PartialSignature<S: Suite> {
     /// $\sigma$ component of partial signature
-    pub sigma: Scalar<E>,
+    pub sigma: Scalar<S::Curve>,
 }
 
 /// ECDSA signature
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Debug)]
 #[serde(bound = "")]
-pub struct Signature<E: Curve> {
+pub struct Signature<S: Suite> {
     /// $r$ component of signature
-    pub r: NonZero<Scalar<E>>,
+    pub r: NonZero<Scalar<S::Curve>>,
     /// $s$ component of signature
-    pub s: NonZero<Scalar<E>>,
+    pub s: NonZero<Scalar<S::Curve>>,
 }
 
 macro_rules! prefixed {
@@ -267,8 +270,6 @@ macro_rules! prefixed {
 
 #[doc = include_str!("../docs/mpc_message.md")]
 pub mod msg {
-    use digest::Digest;
-    use generic_ec::Curve;
     use generic_ec::{Point, Scalar};
 
     use paillier_zk::fast_paillier;
@@ -279,7 +280,7 @@ pub mod msg {
     use round_based::ProtocolMessage;
     use serde::{Deserialize, Serialize};
 
-    use crate::utils;
+    use crate::{utils, Suite};
 
     use super::PartialSignature;
 
@@ -289,19 +290,19 @@ pub mod msg {
     #[derive(Clone, ProtocolMessage, Serialize, Deserialize)]
     #[serde(bound = "")]
     #[allow(clippy::large_enum_variant)]
-    pub enum Msg<E: Curve, D: Digest> {
+    pub enum Msg<S: Suite> {
         /// Round 1a message
-        Round1a(MsgRound1a<E>),
+        Round1a(MsgRound1a<S>),
         /// Round 1b message
-        Round1b(MsgRound1b<E>),
+        Round1b(MsgRound1b<S>),
         /// Round 2 message
-        Round2(MsgRound2<E>),
+        Round2(MsgRound2<S>),
         /// Round 3 message
-        Round3(MsgRound3<E>),
+        Round3(MsgRound3<S>),
         /// Round 4 message
-        Round4(MsgRound4<E>),
+        Round4(MsgRound4<S>),
         /// Reliability check message (optional additional round)
-        ReliabilityCheck(MsgReliabilityCheck<D>),
+        ReliabilityCheck(MsgReliabilityCheck<S>),
     }
 
     /// Message from round 1a
@@ -309,7 +310,7 @@ pub mod msg {
     #[serde(bound = "")]
     #[udigest(tag = prefixed!("round1"))]
     #[udigest(bound = "")]
-    pub struct MsgRound1a<E: Curve> {
+    pub struct MsgRound1a<S: Suite> {
         /// $K_i$
         #[udigest(as = utils::encoding::Integer)]
         pub K: fast_paillier::Ciphertext,
@@ -317,33 +318,33 @@ pub mod msg {
         #[udigest(as = utils::encoding::Integer)]
         pub G: fast_paillier::Ciphertext,
         /// $Y_i$
-        pub Y: Point<E>,
+        pub Y: Point<S::Curve>,
         /// $A_{i,1}$
-        pub A1: Point<E>,
+        pub A1: Point<S::Curve>,
         /// $A_{i,2}$
-        pub A2: Point<E>,
+        pub A2: Point<S::Curve>,
         /// $B_{i,1}$
-        pub B1: Point<E>,
+        pub B1: Point<S::Curve>,
         /// $B_{i,2}$
-        pub B2: Point<E>,
+        pub B2: Point<S::Curve>,
     }
 
     /// Message from round 1b
     #[derive(Clone, Serialize, Deserialize)]
     #[serde(bound = "")]
-    pub struct MsgRound1b<E: Curve> {
+    pub struct MsgRound1b<S: Suite> {
         /// $\psi^0_{j,i}$
-        pub psi0: pi_enc_elg::NiProof<E>,
+        pub psi0: pi_enc_elg::NiProof<S::Curve>,
         /// $\psi^1_{j,i}$
-        pub psi1: pi_enc_elg::NiProof<E>,
+        pub psi1: pi_enc_elg::NiProof<S::Curve>,
     }
 
     /// Message from round 2
     #[derive(Clone, Serialize, Deserialize)]
     #[serde(bound = "")]
-    pub struct MsgRound2<E: Curve> {
+    pub struct MsgRound2<S: Suite> {
         /// $\Gamma_i$
-        pub Gamma: Point<E>,
+        pub Gamma: Point<S::Curve>,
         /// $D_{j,i}$
         pub D: fast_paillier::Ciphertext,
         /// $F_{j,i}$
@@ -353,43 +354,43 @@ pub mod msg {
         /// $\hat F_{j,i}$
         pub hat_F: fast_paillier::Ciphertext,
         /// $\psi_i$
-        pub tilde_psi: pi_elog::NiProof<E>,
+        pub tilde_psi: pi_elog::NiProof<S::Curve>,
         /// $\psi_{j,i}$
-        pub psi_j: pi_aff::NiProof<E>,
+        pub psi_j: pi_aff::NiProof<S::Curve>,
         /// $\hat \psi_{j,i}$
-        pub hat_psi_j: pi_aff::NiProof<E>,
+        pub hat_psi_j: pi_aff::NiProof<S::Curve>,
     }
 
     /// Message from round 3
     #[derive(Clone, Serialize, Deserialize)]
     #[serde(bound = "")]
-    pub struct MsgRound3<E: Curve> {
+    pub struct MsgRound3<S: Suite> {
         /// $\delta_i$
-        pub delta: Scalar<E>,
+        pub delta: Scalar<S::Curve>,
         /// $S_i$
-        pub S: Point<E>,
+        pub S: Point<S::Curve>,
         /// $\Delta_i$
-        pub Delta: Point<E>,
+        pub Delta: Point<S::Curve>,
         /// $\psi'_i$
-        pub psi_prime: pi_elog::NiProof<E>,
+        pub psi_prime: pi_elog::NiProof<S::Curve>,
     }
 
     /// Message from round 4
     #[derive(Clone, Serialize, Deserialize)]
     #[serde(bound = "")]
-    pub struct MsgRound4<E: Curve> {
+    pub struct MsgRound4<S: Suite> {
         /// $\sigma_i$
-        pub partial_sig: PartialSignature<E>,
+        pub partial_sig: PartialSignature<S>,
     }
 
     /// Message from auxiliary round for reliability check
     #[derive(Clone, Serialize, Deserialize)]
     #[serde(bound = "")]
-    pub struct MsgReliabilityCheck<D: Digest>(pub digest::Output<D>);
+    pub struct MsgReliabilityCheck<S: Suite>(pub digest::Output<S::Digest>);
 }
 
 mod unambiguous {
-    use crate::ExecutionId;
+    use crate::{ExecutionId, Suite};
 
     #[derive(udigest::Digestable)]
     #[udigest(tag = prefixed!("proof_enc"))]
@@ -419,48 +420,32 @@ mod unambiguous {
     #[derive(udigest::Digestable)]
     #[udigest(tag = prefixed!("echo_round"))]
     #[udigest(bound = "")]
-    pub struct Echo<'a, E: generic_ec::Curve> {
+    pub struct Echo<'a, S: Suite> {
         pub sid: ExecutionId<'a>,
-        pub ciphertexts: &'a super::MsgRound1a<E>,
+        pub ciphertexts: &'a super::MsgRound1a<S>,
     }
 }
 
 /// Signing entry point
-pub struct SigningBuilder<
-    'r,
-    E,
-    L = crate::default_choice::SecurityLevel,
-    D = crate::default_choice::Digest,
-> where
-    E: Curve,
-    L: SecurityLevel,
-    D: Digest,
-{
+pub struct SigningBuilder<'r, S: Suite> {
     i: PartyIndex,
     parties_indexes_at_keygen: &'r [PartyIndex],
-    key_share: &'r KeyShare<E, L>,
+    key_share: &'r KeyShare<S>,
     execution_id: ExecutionId<'r>,
     tracer: Option<&'r mut dyn Tracer>,
     enforce_reliable_broadcast: bool,
-    _digest: std::marker::PhantomData<D>,
 
     #[cfg(feature = "hd-wallet")]
-    additive_shift: Option<Scalar<E>>,
+    additive_shift: Option<Scalar<S::Curve>>,
 }
 
-impl<'r, E, L, D> SigningBuilder<'r, E, L, D>
-where
-    E: Curve,
-    NonZero<Point<E>>: AlwaysHasAffineX<E>,
-    L: SecurityLevel,
-    D: Digest + Clone + 'static,
-{
+impl<'r, S: Suite> SigningBuilder<'r, S> {
     /// Construct a signing builder
     pub fn new(
         eid: ExecutionId<'r>,
         i: PartyIndex,
         parties_indexes_at_keygen: &'r [PartyIndex],
-        secret_key_share: &'r KeyShare<E, L>,
+        secret_key_share: &'r KeyShare<S>,
     ) -> Self {
         Self {
             i,
@@ -469,27 +454,8 @@ where
             execution_id: eid,
             tracer: None,
             enforce_reliable_broadcast: true,
-            _digest: std::marker::PhantomData,
             #[cfg(feature = "hd-wallet")]
             additive_shift: None,
-        }
-    }
-
-    /// Specifies another hash function to use
-    pub fn set_digest<D2>(self) -> SigningBuilder<'r, E, L, D2>
-    where
-        D2: Digest,
-    {
-        SigningBuilder {
-            i: self.i,
-            parties_indexes_at_keygen: self.parties_indexes_at_keygen,
-            key_share: self.key_share,
-            tracer: self.tracer,
-            enforce_reliable_broadcast: self.enforce_reliable_broadcast,
-            execution_id: self.execution_id,
-            _digest: std::marker::PhantomData,
-            #[cfg(feature = "hd-wallet")]
-            additive_shift: self.additive_shift,
         }
     }
 
@@ -514,7 +480,7 @@ where
     ///
     /// ```rust,no_run
     /// # let eid = cggmp24::ExecutionId::new(b"protocol nonce");
-    /// # let (i, parties_indexes_at_keygen, key_share): (u16, Vec<u16>, cggmp24::KeyShare<cggmp24::supported_curves::Secp256k1>)
+    /// # let (i, parties_indexes_at_keygen, key_share): (u16, Vec<u16>, cggmp24::KeyShare<cggmp24::suite::Secp256k1>)
     /// # = unimplemented!();
     /// cggmp24::signing(eid, i, &parties_indexes_at_keygen, &key_share)
     ///     .set_derivation_path([1, 999])?
@@ -522,27 +488,9 @@ where
     /// ```
     ///
     /// ## Derivation algorithm
-    /// This method uses [`hd_wallet::Slip10`] derivation algorithm, which can only be used with secp256k1
-    /// and secp256r1 curves. If you need to use another one, see
-    /// [`set_derivation_path_with_algo`](Self::set_derivation_path_with_algo)
-    #[cfg(all(feature = "hd-wallet", feature = "hd-slip10"))]
-    pub fn set_derivation_path<Index>(
-        self,
-        path: impl IntoIterator<Item = Index>,
-    ) -> Result<
-        Self,
-        crate::key_share::HdError<<Index as TryInto<hd_wallet::NonHardenedIndex>>::Error>,
-    >
-    where
-        hd_wallet::Slip10: hd_wallet::HdWallet<E>,
-        hd_wallet::NonHardenedIndex: TryFrom<Index>,
-    {
-        self.set_derivation_path_with_algo::<hd_wallet::Slip10, _>(path)
-    }
-
-    /// Specifies HD derivation path, using HD derivation algorithm [`hd_wallet::HdWallet`]
+    /// Uses derivation algorithm as defined in the [`Suite`].
     #[cfg(feature = "hd-wallet")]
-    pub fn set_derivation_path_with_algo<Hd: hd_wallet::HdWallet<E>, Index>(
+    pub fn set_derivation_path<Index>(
         mut self,
         path: impl IntoIterator<Item = Index>,
     ) -> Result<
@@ -551,6 +499,7 @@ where
     >
     where
         hd_wallet::NonHardenedIndex: TryFrom<Index>,
+        S: crate::suite::SupportsHd,
     {
         use crate::key_share::HdError;
         let public_key = self
@@ -558,7 +507,8 @@ where
             .extended_public_key()
             .ok_or(HdError::DisabledHd)?;
         self.additive_shift = Some(
-            derive_additive_shift::<E, Hd, _>(public_key, path).map_err(HdError::InvalidPath)?,
+            derive_additive_shift::<S::Curve, S::Hd, _>(public_key, path)
+                .map_err(HdError::InvalidPath)?,
         );
         Ok(self)
     }
@@ -568,10 +518,10 @@ where
         self,
         rng: &mut R,
         party: M,
-    ) -> Result<(Presignature<E>, PresignaturePublicData<E>), SigningError>
+    ) -> Result<(Presignature<S>, PresignaturePublicData<S::Curve>), SigningError>
     where
         R: RngCore + CryptoRng,
-        M: Mpc<ProtocolMessage = Msg<E, D>>,
+        M: Mpc<ProtocolMessage = Msg<S>>,
     {
         match signing_t_out_of_n(
             self.tracer,
@@ -599,12 +549,13 @@ where
     ///
     /// See [`round_based::state_machine`] for details on how that can be done.
     #[cfg(feature = "state-machine")]
+    #[allow(clippy::type_complexity)]
     pub fn generate_presignature_sync<R>(
         self,
         rng: &'r mut R,
     ) -> impl round_based::state_machine::StateMachine<
-        Output = Result<(Presignature<E>, PresignaturePublicData<E>), SigningError>,
-        Msg = Msg<E, D>,
+        Output = Result<(Presignature<S>, PresignaturePublicData<S::Curve>), SigningError>,
+        Msg = Msg<S>,
     > + 'r
     where
         R: RngCore + CryptoRng,
@@ -621,11 +572,11 @@ where
         self,
         rng: &mut R,
         party: M,
-        message_to_sign: &dyn AnyDataToSign<E>,
-    ) -> Result<Signature<E>, SigningError>
+        message_to_sign: &dyn AnyDataToSign<S>,
+    ) -> Result<Signature<S>, SigningError>
     where
         R: RngCore + CryptoRng,
-        M: Mpc<ProtocolMessage = Msg<E, D>>,
+        M: Mpc<ProtocolMessage = Msg<S>>,
     {
         match signing_t_out_of_n(
             self.tracer,
@@ -660,10 +611,10 @@ where
     pub fn sign_sync<R>(
         self,
         rng: &'r mut R,
-        message_to_sign: &'r dyn AnyDataToSign<E>,
+        message_to_sign: &'r dyn AnyDataToSign<S>,
     ) -> impl round_based::state_machine::StateMachine<
-        Output = Result<Signature<E>, SigningError>,
-        Msg = Msg<E, D>,
+        Output = Result<Signature<S>, SigningError>,
+        Msg = Msg<S>,
     > + 'r
     where
         R: RngCore + CryptoRng,
@@ -680,25 +631,22 @@ where
 /// can be easily implemented on top of CGGMP's [`signing_n_out_of_n`] by converting polynomial
 /// (VSS) key shares into additive (by multiplying at lagrange coefficient) and calling
 /// t-out-of-t protocol. The trick is described in more details in the spec.
-async fn signing_t_out_of_n<M, E, L, D, R>(
+async fn signing_t_out_of_n<M, S, R>(
     mut tracer: Option<&mut dyn Tracer>,
     rng: &mut R,
     party: M,
     sid: ExecutionId<'_>,
     i: PartyIndex,
-    key_share: &KeyShare<E, L>,
+    key_share: &KeyShare<S>,
     S: &[PartyIndex],
-    message_to_sign: Option<Scalar<E>>,
+    message_to_sign: Option<Scalar<S::Curve>>,
     enforce_reliable_broadcast: bool,
-    additive_shift: Option<Scalar<E>>,
-) -> Result<ProtocolOutput<E>, SigningError>
+    additive_shift: Option<Scalar<S::Curve>>,
+) -> Result<ProtocolOutput<S>, SigningError>
 where
-    M: Mpc<ProtocolMessage = Msg<E, D>>,
-    E: Curve,
-    L: SecurityLevel,
-    D: Digest + Clone + 'static,
+    M: Mpc<ProtocolMessage = Msg<S>>,
+    S: Suite,
     R: RngCore + CryptoRng,
-    NonZero<Point<E>>: AlwaysHasAffineX<E>,
 {
     tracer.protocol_begins();
     tracer.stage("Map t-out-of-n protocol to t-out-of-t");
@@ -765,7 +713,10 @@ where
         let X = utils::subset(S, &key_share.core.public_shares).ok_or(Bug::Subset)?;
         (key_share.core.x.clone(), X)
     };
-    debug_assert_eq!(key_share.core.shared_public_key, X.iter().sum::<Point<E>>());
+    debug_assert_eq!(
+        key_share.core.shared_public_key,
+        X.iter().sum::<Point<S::Curve>>()
+    );
 
     // Apply additive shift
     let shift = additive_shift.unwrap_or(Scalar::zero());
@@ -779,7 +730,7 @@ where
     }
     debug_assert_eq!(
         key_share.core.shared_public_key + Shift,
-        X.iter().sum::<Point<E>>()
+        X.iter().sum::<Point<S::Curve>>()
     );
 
     // Assemble rest of the data
@@ -792,7 +743,7 @@ where
     let R = utils::subset(S, &key_share.aux.pedersen_params).ok_or(Bug::Subset)?;
 
     // t-out-of-t signing
-    signing_n_out_of_n::<_, _, L, _, _>(
+    signing_n_out_of_n::<_, S, _>(
         tracer,
         rng,
         party,
@@ -816,30 +767,27 @@ where
 ///
 /// Implementation has very little differences compared to original CGGMP protocol: we added broadcast
 /// reliability check, fixed some typos in CGGMP, etc. Differences are covered in the specs.
-async fn signing_n_out_of_n<M, E, L, D, R>(
+async fn signing_n_out_of_n<M, S, R>(
     mut tracer: Option<&mut dyn Tracer>,
     rng: &mut R,
     party: M,
     sid: ExecutionId<'_>,
     i: PartyIndex,
     n: u16,
-    x_i: &NonZero<SecretScalar<E>>,
-    X: &[NonZero<Point<E>>],
-    pk: Point<E>,
+    x_i: &NonZero<SecretScalar<S::Curve>>,
+    X: &[NonZero<Point<S::Curve>>],
+    pk: Point<S::Curve>,
     p_i: &Integer,
     q_i: &Integer,
     N: &[fast_paillier::EncryptionKey],
     R: &[PedersenParams],
-    message_to_sign: Option<Scalar<E>>,
+    message_to_sign: Option<Scalar<S::Curve>>,
     enforce_reliable_broadcast: bool,
-) -> Result<ProtocolOutput<E>, SigningError>
+) -> Result<ProtocolOutput<S>, SigningError>
 where
-    M: Mpc<ProtocolMessage = Msg<E, D>>,
-    E: Curve,
-    L: SecurityLevel,
-    D: Digest + Clone + 'static,
+    M: Mpc<ProtocolMessage = Msg<S>>,
+    S: Suite,
     R: RngCore + CryptoRng,
-    NonZero<Point<E>>: AlwaysHasAffineX<E>,
 {
     let MpcParty {
         delivery, runtime, ..
@@ -854,24 +802,24 @@ where
             .map_err(|_| Bug::InvalidOwnPaillierKey)?;
 
     tracer.stage("Precompute execution id and security params");
-    let security_params = crate::utils::SecurityParams::new::<L>();
+    let security_params = crate::utils::SecurityParams::new::<S::SecurityLevel>();
 
     tracer.stage("Setup networking");
-    let mut rounds = RoundsRouter::<Msg<E, D>>::builder();
-    let round1a = rounds.add_round(RoundInput::<MsgRound1a<E>>::broadcast(i, n));
-    let round1b = rounds.add_round(RoundInput::<MsgRound1b<E>>::p2p(i, n));
-    let round1a_sync = rounds.add_round(RoundInput::<MsgReliabilityCheck<D>>::broadcast(i, n));
-    let round2 = rounds.add_round(RoundInput::<MsgRound2<E>>::p2p(i, n));
-    let round3 = rounds.add_round(RoundInput::<MsgRound3<E>>::broadcast(i, n));
-    let round4 = rounds.add_round(RoundInput::<MsgRound4<E>>::broadcast(i, n));
+    let mut rounds = RoundsRouter::<Msg<S>>::builder();
+    let round1a = rounds.add_round(RoundInput::<MsgRound1a<S>>::broadcast(i, n));
+    let round1b = rounds.add_round(RoundInput::<MsgRound1b<S>>::p2p(i, n));
+    let round1a_sync = rounds.add_round(RoundInput::<MsgReliabilityCheck<S>>::broadcast(i, n));
+    let round2 = rounds.add_round(RoundInput::<MsgRound2<S>>::p2p(i, n));
+    let round3 = rounds.add_round(RoundInput::<MsgRound3<S>>::broadcast(i, n));
+    let round4 = rounds.add_round(RoundInput::<MsgRound4<S>>::broadcast(i, n));
     let mut rounds = rounds.listen(incomings);
 
     // Round 1
     tracer.round_begins();
 
     tracer.stage("Generate local ephemeral secrets (k_i, y_i, p_i, v_i)");
-    let gamma_i = SecretScalar::<E>::random(rng);
-    let k_i = SecretScalar::<E>::random(rng);
+    let gamma_i = SecretScalar::<S::Curve>::random(rng);
+    let k_i = SecretScalar::<S::Curve>::random(rng);
 
     let v_i = Integer::sample_in_mult_group_of(rng, dec_i.n())
         .map_err(|e| Bug::SampleInMultGroup(BugSource::v_i, e))?;
@@ -888,11 +836,11 @@ where
 
     tracer.stage("Generate a_i, b_i, A_i1, A_i2, B_i1, B_i2");
     let Y_i = {
-        let y_i = SecretScalar::<E>::random(rng);
+        let y_i = SecretScalar::<S::Curve>::random(rng);
         Point::generator() * y_i
     };
-    let a_i = SecretScalar::<E>::random(rng);
-    let b_i = SecretScalar::<E>::random(rng);
+    let a_i = SecretScalar::<S::Curve>::random(rng);
+    let b_i = SecretScalar::<S::Curve>::random(rng);
 
     let A_i1 = &a_i * Point::generator();
     let A_i2 = &a_i * Y_i + &k_i * Point::generator();
@@ -919,7 +867,7 @@ where
         tracer.stage("Prove psi0_ji, psi1_ji");
         let R_j = &R[usize::from(j)];
 
-        let psi0_ji = pi_enc_elg::non_interactive::prove::<E, D>(
+        let psi0_ji = pi_enc_elg::non_interactive::prove::<S::Curve, S::Digest>(
             &unambiguous::ProofEnc {
                 sid,
                 prover: i,
@@ -943,7 +891,7 @@ where
         )
         .map_err(|e| Bug::PiEncElg(BugSource::psi0, e))?;
 
-        let psi1_ji = pi_enc_elg::non_interactive::prove::<E, D>(
+        let psi1_ji = pi_enc_elg::non_interactive::prove::<S::Curve, S::Digest>(
             &unambiguous::ProofEnc {
                 sid,
                 prover: i,
@@ -1002,7 +950,7 @@ where
     // Reliability check (if enabled)
     if enforce_reliable_broadcast {
         tracer.stage("Hash received msgs (reliability check)");
-        let h_i = udigest::hash_iter::<D>(
+        let h_i = udigest::hash_iter::<S::Digest>(
             ciphertexts
                 .iter_including_me(&MsgRound1a {
                     K: K_i.clone(),
@@ -1048,7 +996,7 @@ where
     tracer.stage("Verify psi0, psi1 proofs");
     utils::collect_blame(&ciphertexts, &psi_proofs, |j, ciphertexts, proof| {
         let N_j = &N[usize::from(j)];
-        pi_enc_elg::non_interactive::verify::<E, D>(
+        pi_enc_elg::non_interactive::verify::<S::Curve, S::Digest>(
             &unambiguous::ProofEnc {
                 sid,
                 prover: j,
@@ -1065,7 +1013,7 @@ where
             &proof.psi0,
             &security_params.pi_enc_elg,
         )?;
-        pi_enc_elg::non_interactive::verify::<E, D>(
+        pi_enc_elg::non_interactive::verify::<S::Curve, S::Digest>(
             &unambiguous::ProofEnc {
                 sid,
                 prover: j,
@@ -1091,7 +1039,7 @@ where
     let Gamma_i = Point::generator() * &gamma_i;
 
     tracer.stage("Prove tilde_psi_i");
-    let tilde_psi_i = pi_elog::non_interactive::prove::<E, D>(
+    let tilde_psi_i = pi_elog::non_interactive::prove::<S::Curve, S::Digest>(
         &unambiguous::ProofElog {
             sid,
             prover: i,
@@ -1113,7 +1061,7 @@ where
     .map_err(|e| Bug::PiElog(BugSource::psi, e))?;
     runtime.yield_now().await;
 
-    let J = Integer::one() << L::ELL_PRIME;
+    let J = Integer::one() << S::SecurityLevel::ELL_PRIME;
 
     let mut beta_sum = Scalar::zero();
     let mut hat_beta_sum = Scalar::zero();
@@ -1185,7 +1133,7 @@ where
             .map_err(|_| Bug::PaillierEnc(BugSource::hat_F))?;
 
         tracer.stage("Prove psi_ji");
-        let psi_ji = pi_aff::non_interactive::prove::<E, D>(
+        let psi_ji = pi_aff::non_interactive::prove::<S::Curve, S::Digest>(
             &unambiguous::ProofPsi {
                 sid,
                 prover: i,
@@ -1213,7 +1161,7 @@ where
         runtime.yield_now().await;
 
         tracer.stage("Prove psiˆ_ji");
-        let hat_psi_ji = pi_aff::non_interactive::prove::<E, D>(
+        let hat_psi_ji = pi_aff::non_interactive::prove::<S::Curve, S::Digest>(
             &unambiguous::ProofPsi {
                 sid,
                 prover: i,
@@ -1280,7 +1228,7 @@ where
         let enc_j = &N[usize::from(j)];
 
         tracer.stage("Validate tilde_psi_j");
-        let tilde_psi_invalid = pi_elog::non_interactive::verify::<E, D>(
+        let tilde_psi_invalid = pi_elog::non_interactive::verify::<S::Curve, S::Digest>(
             &unambiguous::ProofElog {
                 sid,
                 prover: j,
@@ -1298,7 +1246,7 @@ where
         .err();
 
         tracer.stage("Validate psi_i,j");
-        let psi_j_invalid = pi_aff::non_interactive::verify::<E, D>(
+        let psi_j_invalid = pi_aff::non_interactive::verify::<S::Curve, S::Digest>(
             &unambiguous::ProofPsi {
                 sid,
                 prover: j,
@@ -1319,7 +1267,7 @@ where
         .err();
 
         tracer.stage("Validate hat_psi_i,j");
-        let hat_psi_j_invalid = pi_aff::non_interactive::verify::<E, D>(
+        let hat_psi_j_invalid = pi_aff::non_interactive::verify::<S::Curve, S::Digest>(
             &unambiguous::ProofPsi {
                 sid,
                 prover: j,
@@ -1350,20 +1298,23 @@ where
 
     // Step 2
     tracer.stage("Compute Gamma, Delta_i, delta_i, chi_i");
-    let Gamma = Gamma_i + round2_msgs.iter().map(|msg| msg.Gamma).sum::<Point<E>>();
+    let Gamma = Gamma_i
+        + round2_msgs
+            .iter()
+            .map(|msg| msg.Gamma)
+            .sum::<Point<S::Curve>>();
     let Gamma = NonZero::from_point(Gamma).ok_or(Bug::Zero(BugSource::Gamma))?;
     let Delta_i = Gamma * &k_i;
 
-    let alpha_sum =
-        round2_msgs
-            .iter()
-            .map(|msg| &msg.D)
-            .try_fold(Scalar::<E>::zero(), |sum, D_ij| {
-                let alpha_ij = dec_i
-                    .decrypt(D_ij)
-                    .map_err(|_| Bug::PaillierDec(BugSource::alpha))?;
-                Ok::<_, Bug>(sum + alpha_ij.to_scalar())
-            })?;
+    let alpha_sum = round2_msgs.iter().map(|msg| &msg.D).try_fold(
+        Scalar::<S::Curve>::zero(),
+        |sum, D_ij| {
+            let alpha_ij = dec_i
+                .decrypt(D_ij)
+                .map_err(|_| Bug::PaillierDec(BugSource::alpha))?;
+            Ok::<_, Bug>(sum + alpha_ij.to_scalar())
+        },
+    )?;
     let hat_alpha_sum =
         round2_msgs
             .iter()
@@ -1381,7 +1332,7 @@ where
     runtime.yield_now().await;
 
     tracer.stage("Prove psi_prime");
-    let psi_prime_i = pi_elog::non_interactive::prove::<E, D>(
+    let psi_prime_i = pi_elog::non_interactive::prove::<S::Curve, S::Digest>(
         &unambiguous::ProofElog {
             sid,
             prover: i,
@@ -1428,7 +1379,7 @@ where
 
     tracer.stage("Validate psi_prime_prime");
     utils::collect_blame(&round3_msgs, &ciphertexts, |j, msg_j, ciphertext_j| {
-        pi_elog::non_interactive::verify::<E, D>(
+        pi_elog::non_interactive::verify::<S::Curve, S::Digest>(
             &unambiguous::ProofElog {
                 sid,
                 prover: j,
@@ -1449,9 +1400,13 @@ where
 
     // Step 2
     tracer.stage("Calculate presignature");
-    let delta = delta_i + round3_msgs.iter().map(|m| m.delta).sum::<Scalar<E>>();
-    let Delta = Delta_i + round3_msgs.iter().map(|m| m.Delta).sum::<Point<E>>();
-    let S = S_i + round3_msgs.iter().map(|m| m.S).sum::<Point<E>>();
+    let delta = delta_i
+        + round3_msgs
+            .iter()
+            .map(|m| m.delta)
+            .sum::<Scalar<S::Curve>>();
+    let Delta = Delta_i + round3_msgs.iter().map(|m| m.Delta).sum::<Point<S::Curve>>();
+    let S = S_i + round3_msgs.iter().map(|m| m.S).sum::<Point<S::Curve>>();
 
     if Point::generator() * delta != Delta || pk * delta != S {
         // Following the protocol, party should broadcast additional proofs
@@ -1533,11 +1488,7 @@ where
     Ok(ProtocolOutput::Signature(sig))
 }
 
-impl<E> Presignature<E>
-where
-    E: Curve,
-    NonZero<Point<E>>: AlwaysHasAffineX<E>,
-{
+impl<S: Suite> Presignature<S> {
     /// Issues partial signature for given message
     ///
     /// **Never reuse presignatures!** If you use the same presignatures to sign two different
@@ -1548,7 +1499,7 @@ where
     /// can only be constructed when original message is known. Refer to [`PrehashedDataToSign`]
     /// docs to learn more about possible attack when signing a hash of the message without knowing
     /// the preimage.
-    pub fn issue_partial_signature(self, message_to_sign: DataToSign<E>) -> PartialSignature<E> {
+    pub fn issue_partial_signature(self, message_to_sign: DataToSign<S>) -> PartialSignature<S> {
         let r = self.Gamma.x().to_scalar();
         let m = message_to_sign.to_scalar();
         let sigma_i = self.tilde_k.as_ref() * m + r * self.tilde_chi.as_ref();
@@ -1563,7 +1514,7 @@ where
     /// serialized and deserialized. Make sure you never reuse the same presignature to sign
     /// two different messages, otherwise **the private key is leaked**.
     #[cfg(feature = "insecure-possible-presignature-reuse")]
-    pub fn dangerous_to_wire(self) -> PresignatureOnWire<E> {
+    pub fn dangerous_to_wire(self) -> PresignatureOnWire<S::Curve> {
         PresignatureOnWire {
             Gamma: self.Gamma,
             tilde_k: self.tilde_k,
@@ -1578,7 +1529,7 @@ where
     /// serialized and deserialized. Make sure you never reuse the same presignature to sign
     /// two different messages, otherwise **the private key is leaked**.
     #[cfg(feature = "insecure-possible-presignature-reuse")]
-    pub fn dangerous_from_wire(wire: PresignatureOnWire<E>) -> Self {
+    pub fn dangerous_from_wire(wire: PresignatureOnWire<S::Curve>) -> Self {
         Self {
             Gamma: wire.Gamma,
             tilde_k: wire.tilde_k,
@@ -1608,10 +1559,7 @@ where
     Ok(additive_shift)
 }
 
-impl<E: Curve> PartialSignature<E>
-where
-    NonZero<Point<E>>: AlwaysHasAffineX<E>,
-{
+impl<S: Suite> PartialSignature<S> {
     /// Combines threshold amount of partial signatures into regular signature
     ///
     /// Returns `None` if input is malformed.
@@ -1620,10 +1568,10 @@ where
     /// This would mean that some of signers cheated and aborted the protocol. You need to validate
     /// resulting signature to be sure that no one aborted the protocol.
     pub fn combine(
-        partial_signatures: &[PartialSignature<E>],
-        commitments: &PresignaturePublicData<E>,
-        m: DataToSign<E>,
-    ) -> Option<Signature<E>> {
+        partial_signatures: &[PartialSignature<S>],
+        commitments: &PresignaturePublicData<S::Curve>,
+        m: DataToSign<S>,
+    ) -> Option<Signature<S>> {
         if partial_signatures.is_empty()
             || partial_signatures.len() != commitments.commitments.len()
         {
@@ -1647,15 +1595,12 @@ where
     }
 }
 
-impl<E: Curve> Signature<E>
-where
-    NonZero<Point<E>>: AlwaysHasAffineX<E>,
-{
+impl<S: Suite> Signature<S> {
     /// Verifies that signature matches specified public key and message
     pub fn verify(
         &self,
-        public_key: &NonZero<Point<E>>,
-        message: &dyn AnyDataToSign<E>,
+        public_key: &NonZero<Point<S::Curve>>,
+        message: &dyn AnyDataToSign<S>,
     ) -> Result<(), InvalidSignature> {
         let r = (Point::generator() * message.to_scalar() + public_key * self.r) * self.s.invert();
         let r = NonZero::from_point(r).ok_or(InvalidSignature)?;
@@ -1666,11 +1611,9 @@ where
             Err(InvalidSignature)
         }
     }
-}
 
-impl<E: Curve> Signature<E> {
     /// Create signature struct from `r` and `s` values
-    pub fn from_raw_parts(r: NonZero<Scalar<E>>, s: NonZero<Scalar<E>>) -> Self {
+    pub fn from_raw_parts(r: NonZero<Scalar<S::Curve>>, s: NonZero<Scalar<S::Curve>>) -> Self {
         Self { r, s }
     }
     /// Normilizes the signature
@@ -1697,7 +1640,7 @@ impl<E: Curve> Signature<E> {
         if out.len() < Self::serialized_len() {
             return;
         }
-        let scalar_size = Scalar::<E>::serialized_len();
+        let scalar_size = Scalar::<S::Curve>::serialized_len();
         out[0..scalar_size].copy_from_slice(&self.r.to_be_bytes());
         out[scalar_size..2 * scalar_size].copy_from_slice(&self.s.to_be_bytes());
     }
@@ -1726,13 +1669,13 @@ impl<E: Curve> Signature<E> {
 
     /// Returns size of bytes buffer that can fit serialized signature
     pub fn serialized_len() -> usize {
-        2 * Scalar::<E>::serialized_len()
+        2 * Scalar::<S::Curve>::serialized_len()
     }
 }
 
-enum ProtocolOutput<E: Curve> {
-    Presignature((Presignature<E>, PresignaturePublicData<E>)),
-    Signature(Signature<E>),
+enum ProtocolOutput<S: Suite> {
+    Presignature((Presignature<S>, PresignaturePublicData<S::Curve>)),
+    Signature(Signature<S>),
 }
 
 /// Error indicating that signing protocol failed
@@ -1892,13 +1835,13 @@ pub struct InvalidSignature;
 
 #[cfg(test)]
 mod test {
-    fn read_write_signature<E: generic_ec::Curve>() {
+    fn read_write_signature<S: crate::Suite>() {
         let mut rng = rand_dev::DevRng::new();
         for _ in 0..10 {
-            let r = generic_ec::NonZero::<generic_ec::Scalar<E>>::random(&mut rng);
-            let s = generic_ec::NonZero::<generic_ec::Scalar<E>>::random(&mut rng);
-            let signature = super::Signature::from_raw_parts(r, s);
-            let mut bytes = vec![0; super::Signature::<E>::serialized_len()];
+            let r = generic_ec::NonZero::<generic_ec::Scalar<S::Curve>>::random(&mut rng);
+            let s = generic_ec::NonZero::<generic_ec::Scalar<S::Curve>>::random(&mut rng);
+            let signature = super::Signature::<S>::from_raw_parts(r, s);
+            let mut bytes = vec![0; super::Signature::<S>::serialized_len()];
             signature.write_to_slice(&mut bytes);
             let signature2 = super::Signature::read_from_slice(&bytes).unwrap();
             assert!(signature == signature2, "signatures equal");
@@ -1907,14 +1850,14 @@ mod test {
 
     #[test]
     fn read_write_signature_secp256k1() {
-        read_write_signature::<crate::supported_curves::Secp256k1>()
+        read_write_signature::<crate::suite::Secp256k1>()
     }
     #[test]
     fn read_write_signature_secp256r1() {
-        read_write_signature::<crate::supported_curves::Secp256r1>()
+        read_write_signature::<crate::suite::Secp256r1>()
     }
     #[test]
     fn read_write_signature_stark() {
-        read_write_signature::<crate::supported_curves::Stark>()
+        read_write_signature::<crate::suite::Stark>()
     }
 }

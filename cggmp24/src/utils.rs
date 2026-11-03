@@ -8,7 +8,7 @@ use paillier_zk::{
 use round_based::rounds_router::simple_store::RoundMsgs;
 use round_based::{MsgId, PartyIndex};
 
-use crate::security_level::SecurityLevel;
+use crate::suite::SecurityLevel;
 
 mod array_try_map;
 

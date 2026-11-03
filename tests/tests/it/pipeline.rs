@@ -1,11 +1,9 @@
-use generic_ec::{Curve, Point};
 use rand::{seq::SliceRandom, Rng, RngCore};
 use rand_dev::DevRng;
-use sha2::Sha256;
 
 use cggmp24::{
     key_share::{AnyKeyShare, IncompleteKeyShare, KeyShare},
-    ExecutionId,
+    ExecutionId, Suite,
 };
 use cggmp24_tests::OptionalHd;
 
@@ -17,22 +15,21 @@ cggmp24_tests::test_suite! {
         t3n5: (3, 5),
     }
 }
-fn full_pipeline_works<E, Hd>(t: u16, n: u16)
+fn full_pipeline_works<S, Hd>(t: u16, n: u16)
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Point<E>: generic_ec::coords::HasAffineX<E>,
-    Hd: OptionalHd<E>,
+    S: Suite,
+    Hd: OptionalHd<S>,
 {
     let mut rng = DevRng::new();
-    let incomplete_shares = run_keygen::<E, Hd>(t, n, &mut rng);
+    let incomplete_shares = run_keygen::<S, Hd>(t, n, &mut rng);
     let shares = run_aux_gen(incomplete_shares, &mut rng);
-    run_signing::<E, Hd>(&shares, &mut rng);
+    run_signing::<S, Hd>(&shares, &mut rng);
 }
 
-fn run_keygen<E, Hd>(t: u16, n: u16, rng: &mut DevRng) -> Vec<IncompleteKeyShare<E>>
+fn run_keygen<S, Hd>(t: u16, n: u16, rng: &mut DevRng) -> Vec<IncompleteKeyShare<S::Curve>>
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Hd: OptionalHd<E>,
+    S: Suite,
+    Hd: OptionalHd<S>,
 {
     let eid: [u8; 32] = rng.gen();
     let eid = ExecutionId::new(&eid);
@@ -42,10 +39,7 @@ where
         let mut party_rng = rng.fork();
 
         async move {
-            let keygen = cggmp24::keygen(eid, i, n)
-                .set_threshold(t)
-                .set_security_level::<E::SecurityLevel>()
-                .set_digest::<E::Digest>();
+            let keygen = cggmp24::keygen::<S>(eid, i, n).set_threshold(t);
 
             #[cfg(feature = "hd-wallet")]
             let keygen = keygen.hd_wallet(Hd::ENABLED);
@@ -58,13 +52,10 @@ where
     .into_vec()
 }
 
-fn run_aux_gen<E>(
-    shares: Vec<IncompleteKeyShare<E>>,
+fn run_aux_gen<S: Suite>(
+    shares: Vec<IncompleteKeyShare<S::Curve>>,
     rng: &mut DevRng,
-) -> Vec<KeyShare<E, E::SecurityLevel>>
-where
-    E: Curve + cggmp24_tests::CurveParams,
-{
+) -> Vec<KeyShare<S>> {
     let mut primes = cggmp24_tests::cached::PRIMES.iter();
     let n = shares.len().try_into().unwrap();
 
@@ -76,8 +67,7 @@ where
         let mut party_rng = rng.fork();
         let pregenerated_data = primes.next().expect("Can't fetch primes");
         async move {
-            cggmp24::aux_info_gen::<E::SecurityLevel>(eid, i, n, pregenerated_data)
-                .set_digest::<E::Digest>()
+            cggmp24::aux_info_gen::<S::SecurityLevel>(eid, i, n, pregenerated_data)
                 .start(&mut party_rng, party)
                 .await
         }
@@ -95,11 +85,10 @@ where
         .collect()
 }
 
-fn run_signing<E, Hd>(shares: &[KeyShare<E, E::SecurityLevel>], rng: &mut DevRng)
+fn run_signing<S, Hd>(shares: &[KeyShare<S>], rng: &mut DevRng)
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Point<E>: generic_ec::coords::HasAffineX<E>,
-    Hd: OptionalHd<E>,
+    S: Suite,
+    Hd: OptionalHd<S>,
 {
     let t = shares[0].min_signers();
     let n = shares.len().try_into().unwrap();
@@ -111,7 +100,7 @@ where
 
     let mut original_message_to_sign = [0u8; 100];
     rng.fill_bytes(&mut original_message_to_sign);
-    let message_to_sign = cggmp24::signing::DataToSign::digest::<Sha256>(&original_message_to_sign);
+    let message_to_sign = cggmp24::signing::DataToSign::<S>::digest(&original_message_to_sign);
 
     // Choose `t` signers to perform signing
     let mut participants = (0..n).collect::<Vec<_>>();
@@ -127,7 +116,7 @@ where
         let optional_hd = optional_hd.clone();
 
         async move {
-            let signing = cggmp24::signing(eid, i, participants, share).set_digest::<E::Digest>();
+            let signing = cggmp24::signing(eid, i, participants, share);
             let signing = optional_hd.apply(signing);
 
             signing.sign(&mut party_rng, party, &message_to_sign).await

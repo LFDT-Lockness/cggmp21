@@ -8,14 +8,13 @@
 //! ## Example
 //! Import a key into 3-out-of-5 TSS:
 //! ```rust,no_run
-//! # use rand::rngs::OsRng;
-//! # let mut rng = OsRng;
-//! use cggmp24::{supported_curves::Secp256k1, security_level::SecurityLevel128};
-//! use cggmp24::generic_ec::{SecretScalar, NonZero};
+//! # let mut rng = rand::rngs::OsRng;
+//! use cggmp24::suite;
+//! use cggmp24::generic_ec::{SecretScalar, NonZero, curves};
 //!
-//! let secret_key_to_be_imported = NonZero::<SecretScalar<Secp256k1>>::random(&mut rng);
+//! let secret_key_to_be_imported = NonZero::<SecretScalar<curves::Secp256k1>>::random(&mut rng);
 //!
-//! let key_shares = cggmp24::trusted_dealer::builder::<Secp256k1, SecurityLevel128>(5)
+//! let key_shares = cggmp24::trusted_dealer::builder::<suite::Secp256k1>(5)
 //!     .set_threshold(Some(3))
 //!     .set_shared_secret_key(secret_key_to_be_imported)
 //!     .generate_shares(&mut rng)?;
@@ -24,13 +23,13 @@
 
 use std::{iter, marker::PhantomData};
 
-use generic_ec::{Curve, NonZero, SecretScalar};
+use generic_ec::{NonZero, SecretScalar};
 use rand_core::{CryptoRng, RngCore};
 use thiserror::Error;
 
 use crate::{
     key_share::{AuxInfo, DirtyAuxInfo, IncompleteKeyShare, InvalidKeyShare, KeyShare, Validate},
-    security_level::SecurityLevel,
+    suite::{SecurityLevel, Suite},
     utils, PregeneratedPrimes,
 };
 
@@ -39,22 +38,21 @@ use crate::{
 /// Takes amount of key shares `n` to be generated
 ///
 /// Alias to [`TrustedDealerBuilder::new`]
-pub fn builder<E: Curve, L: SecurityLevel>(n: u16) -> TrustedDealerBuilder<E, L> {
+pub fn builder<S: Suite>(n: u16) -> TrustedDealerBuilder<S> {
     TrustedDealerBuilder::new(n)
 }
 
 type CoreBuilder<E> = cggmp24_keygen::key_share::trusted_dealer::TrustedDealerBuilder<E>;
 
 /// Trusted dealer builder
-pub struct TrustedDealerBuilder<E: Curve, L: SecurityLevel> {
-    inner: CoreBuilder<E>,
+pub struct TrustedDealerBuilder<S: Suite> {
+    inner: CoreBuilder<S::Curve>,
     n: u16,
-    pregenerated_primes: Option<Vec<PregeneratedPrimes<L>>>,
+    pregenerated_primes: Option<Vec<PregeneratedPrimes<S::SecurityLevel>>>,
     enable_mulitexp: bool,
-    _ph: PhantomData<L>,
 }
 
-impl<E: Curve, L: SecurityLevel> TrustedDealerBuilder<E, L> {
+impl<S: Suite> TrustedDealerBuilder<S> {
     /// Construct a trusted dealer builder
     ///
     /// Takes amount of key shares `n` to be generated
@@ -64,7 +62,6 @@ impl<E: Curve, L: SecurityLevel> TrustedDealerBuilder<E, L> {
             n,
             pregenerated_primes: None,
             enable_mulitexp: false,
-            _ph: PhantomData,
         }
     }
 
@@ -90,7 +87,7 @@ impl<E: Curve, L: SecurityLevel> TrustedDealerBuilder<E, L> {
     /// Sets shared secret key to be generated
     ///
     /// Resulting key shares will share specified secret key.
-    pub fn set_shared_secret_key(self, sk: NonZero<SecretScalar<E>>) -> Self {
+    pub fn set_shared_secret_key(self, sk: NonZero<SecretScalar<S::Curve>>) -> Self {
         Self {
             inner: self.inner.set_shared_secret_key(sk),
             ..self
@@ -100,7 +97,10 @@ impl<E: Curve, L: SecurityLevel> TrustedDealerBuilder<E, L> {
     /// Sets pregenerated primes to use
     ///
     /// `primes` should have exactly `n` pairs of primes.
-    pub fn set_pregenerated_primes(self, primes: Vec<PregeneratedPrimes<L>>) -> Self {
+    pub fn set_pregenerated_primes(
+        self,
+        primes: Vec<PregeneratedPrimes<S::SecurityLevel>>,
+    ) -> Self {
         Self {
             pregenerated_primes: Some(primes),
             ..self
@@ -134,7 +134,7 @@ impl<E: Curve, L: SecurityLevel> TrustedDealerBuilder<E, L> {
     pub fn generate_core_shares(
         self,
         rng: &mut (impl RngCore + CryptoRng),
-    ) -> Result<Vec<IncompleteKeyShare<E>>, TrustedDealerError> {
+    ) -> Result<Vec<IncompleteKeyShare<S::Curve>>, TrustedDealerError> {
         self.inner
             .generate_shares(rng)
             .map_err(Reason::CoreError)
@@ -148,7 +148,7 @@ impl<E: Curve, L: SecurityLevel> TrustedDealerBuilder<E, L> {
     pub fn generate_shares(
         mut self,
         rng: &mut (impl RngCore + CryptoRng),
-    ) -> Result<Vec<KeyShare<E, L>>, TrustedDealerError> {
+    ) -> Result<Vec<KeyShare<S>>, TrustedDealerError> {
         let n = self.n;
         let enable_multiexp = self.enable_mulitexp;
 

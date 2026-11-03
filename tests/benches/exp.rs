@@ -1,6 +1,6 @@
 use cggmp24::{
     backend,
-    security_level::{SecurityLevel, SecurityLevel128},
+    suite::{SecurityLevel, SecurityLevel128},
 };
 use generic_ec::{curves::Secp256k1 as E, Point, Scalar};
 

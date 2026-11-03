@@ -3,14 +3,9 @@
 
 #![allow(clippy::type_complexity)]
 
-fn poison_proof_in_threshold_keygen_msg<E, L, D>(
-    msg: cggmp24::keygen::ThresholdMsg<E, L, D>,
-) -> Vec<(cggmp24::keygen::ThresholdMsg<E, L, D>, Vec<&'static str>)>
-where
-    E: generic_ec::Curve,
-    L: cggmp24::security_level::SecurityLevel,
-    D: digest::Digest,
-{
+fn poison_proof_in_threshold_keygen_msg<S: cggmp24::Suite>(
+    msg: cggmp24::keygen::ThresholdMsg<S>,
+) -> Vec<(cggmp24::keygen::ThresholdMsg<S>, Vec<&'static str>)> {
     match msg {
         cggmp24::keygen::ThresholdMsg::Round1(_msg) => {
             // there are no ZK proofs in this message
@@ -63,7 +58,7 @@ where
 #[test]
 fn invalid_proof_detected_in_threshold_keygen() {
     // There's no branching on the choice of curve, so we can run this test on one curve only
-    use generic_ec::curves::secp256k1::E;
+    use cggmp24::suite::Secp256k1 as S;
 
     let mut rng = rand_dev::DevRng::new();
 
@@ -77,7 +72,7 @@ fn invalid_proof_detected_in_threshold_keygen() {
         |i| {
             let mut rng = rng[usize::from(i)].clone();
             round_based::state_machine::wrap_protocol(move |party| async move {
-                cggmp24::keygen::<E>(eid, i, 5)
+                cggmp24::keygen::<S>(eid, i, 5)
                     .set_threshold(3)
                     .enforce_reliable_broadcast(false)
                     .set_progress_tracer(
@@ -96,14 +91,9 @@ fn invalid_proof_detected_in_threshold_keygen() {
     );
 }
 
-fn poison_proof_in_nonthreshold_keygen_msg<E, L, D>(
-    msg: cggmp24::keygen::NonThresholdMsg<E, L, D>,
-) -> Vec<(cggmp24::keygen::NonThresholdMsg<E, L, D>, Vec<&'static str>)>
-where
-    E: generic_ec::Curve,
-    L: cggmp24::security_level::SecurityLevel,
-    D: digest::Digest,
-{
+fn poison_proof_in_nonthreshold_keygen_msg<S: cggmp24::Suite>(
+    msg: cggmp24::keygen::NonThresholdMsg<S>,
+) -> Vec<(cggmp24::keygen::NonThresholdMsg<S>, Vec<&'static str>)> {
     match msg {
         cggmp24::keygen::NonThresholdMsg::Round1(_msg) => {
             // there are no ZK proofs in this message
@@ -140,7 +130,7 @@ where
 #[test]
 fn invalid_proof_detected_in_nonthreshold_keygen() {
     // There's no branching on the choice of curve, so we can run this test on one curve only
-    use generic_ec::curves::secp256k1::E;
+    use cggmp24::suite::Secp256k1 as S;
 
     let mut rng = rand_dev::DevRng::new();
 
@@ -154,7 +144,7 @@ fn invalid_proof_detected_in_nonthreshold_keygen() {
         |i| {
             let mut rng = rng[usize::from(i)].clone();
             round_based::state_machine::wrap_protocol(move |party| async move {
-                cggmp24::keygen::<E>(eid, i, 3)
+                cggmp24::keygen::<S>(eid, i, 3)
                     .enforce_reliable_broadcast(false)
                     .set_progress_tracer(
                         &mut cggmp24::progress::Stderr::new().with_prefix(format!("Party {i}")),
@@ -172,13 +162,9 @@ fn invalid_proof_detected_in_nonthreshold_keygen() {
     );
 }
 
-fn poison_proof_in_aux_gen_msg<D, L>(
-    msg: cggmp24::key_refresh::Msg<D, L>,
-) -> Vec<(cggmp24::key_refresh::Msg<D, L>, Vec<&'static str>)>
-where
-    D: digest::Digest,
-    L: cggmp24::security_level::SecurityLevel,
-{
+fn poison_proof_in_aux_gen_msg<L: cggmp24::suite::SecurityLevel>(
+    msg: cggmp24::key_refresh::Msg<L>,
+) -> Vec<(cggmp24::key_refresh::Msg<L>, Vec<&'static str>)> {
     match msg {
         cggmp24::key_refresh::Msg::Round1(_msg) => {
             // there are no ZK proofs in this message
@@ -240,7 +226,7 @@ where
 fn invalid_proof_detected_in_aux_gen() {
     // There's no branching on the choice of security level, so we can run this test on one security
     // level only
-    use cggmp24::security_level::SecurityLevel128 as L;
+    use cggmp24::suite::SecurityLevel128 as L;
 
     let mut rng = rand_dev::DevRng::new();
 
@@ -286,7 +272,7 @@ fn invalid_proof_detected_in_aux_gen() {
 fn invalid_params_proof_detected_in_aux_gen() {
     // There's no branching on the choice of security level, so we can run this test on one security
     // level only
-    use cggmp24::security_level::SecurityLevel128 as L;
+    use cggmp24::suite::SecurityLevel128 as L;
 
     let mut rng = rand_dev::DevRng::new();
 
@@ -319,20 +305,19 @@ fn invalid_params_proof_detected_in_aux_gen() {
     ///
     /// Wraps honest party. Takes msg the honest party sends in round2, modifies params_proof,
     /// computes new commitment, sends it, then sends modified round2 msg, and outputs `None`.
-    struct MaliciousParty<'a, H, L: cggmp24::security_level::SecurityLevel> {
+    struct MaliciousParty<'a, H, L: cggmp24::suite::SecurityLevel> {
         eid: cggmp24::ExecutionId<'a>,
         honest_party: H,
         modified_round2_msg: Option<cggmp24::key_refresh::msg::MsgRound2<L>>,
         stopped: bool,
     }
-    impl<'a, H, D, L> round_based::state_machine::StateMachine for MaliciousParty<'a, H, L>
+    impl<'a, H, L> round_based::state_machine::StateMachine for MaliciousParty<'a, H, L>
     where
-        H: round_based::state_machine::StateMachine<Msg = cggmp24::key_refresh::Msg<D, L>>,
-        D: digest::Digest,
-        L: cggmp24::security_level::SecurityLevel,
+        H: round_based::state_machine::StateMachine<Msg = cggmp24::key_refresh::Msg<L>>,
+        L: cggmp24::suite::SecurityLevel,
     {
         type Output = Option<H::Output>;
-        type Msg = cggmp24::key_refresh::Msg<D, L>;
+        type Msg = cggmp24::key_refresh::Msg<L>;
 
         fn proceed(
             &mut self,
@@ -362,7 +347,7 @@ fn invalid_params_proof_detected_in_aux_gen() {
                             // modify the proof inside of msg
                             msg.params_proof.zs[0] += cggmp24::backend::Integer::one();
                             // compute commitment
-                            let commitment = udigest::hash::<D>(
+                            let commitment = udigest::hash::<L::Digest>(
                                 &udigest::inline_struct!("dfns.cggmp24.aux_gen.hash_commitment" {
                                     sid: self.eid,
                                     prover: 0_u16,
@@ -424,7 +409,7 @@ fn invalid_params_proof_detected_in_aux_gen() {
         .map(|x| {
             // `AuxInfo` doesn't implement `Debug`. We erase it, as it's not important: protocol
             // must fail with an error
-            x.map(|_aux_info: cggmp24::key_share::AuxInfo| ())
+            x.map(|_aux_info: cggmp24::key_share::AuxInfo<L>| ())
         })
         .map(|x| format!("{x:?}"))
         .collect::<Vec<_>>();
@@ -444,13 +429,9 @@ fn invalid_params_proof_detected_in_aux_gen() {
     );
 }
 
-fn poison_proof_in_signing_msg<E, D>(
-    msg: cggmp24::signing::msg::Msg<E, D>,
-) -> Vec<(cggmp24::signing::msg::Msg<E, D>, Vec<&'static str>)>
-where
-    E: generic_ec::Curve,
-    D: digest::Digest,
-{
+fn poison_proof_in_signing_msg<S: cggmp24::Suite>(
+    msg: cggmp24::signing::msg::Msg<S>,
+) -> Vec<(cggmp24::signing::msg::Msg<S>, Vec<&'static str>)> {
     match msg {
         cggmp24::signing::msg::Msg::Round1a(_msg) => {
             // there's no ZK proofs in this message
@@ -573,13 +554,11 @@ where
 #[test]
 fn invalid_proof_detected_in_signing() {
     // There's no branching on the choice of curve, so we can run this test on one curve only
-    use generic_ec::curves::secp256k1::E;
-
-    use cggmp24_tests::CurveParams;
+    use cggmp24::suite::Secp256k1 as S;
 
     let mut rng = rand_dev::DevRng::new();
 
-    let shares = cggmp24_tests::cached::SHARES.get_shares::<E>(Some(3), 5, true);
+    let shares = cggmp24_tests::cached::SHARES.get_shares::<S>(Some(3), 5, true);
 
     let eid: [u8; 32] = rand::Rng::gen(&mut rng);
     let eid = cggmp24::ExecutionId::new(&eid);
@@ -588,8 +567,7 @@ fn invalid_proof_detected_in_signing() {
 
     let mut message_to_sign = [0; 100];
     rand::RngCore::fill_bytes(&mut rng, &mut message_to_sign);
-    let message_to_sign =
-        cggmp24::DataToSign::digest::<<E as CurveParams>::Digest>(&message_to_sign);
+    let message_to_sign = cggmp24::DataToSign::<S>::digest(&message_to_sign);
 
     // same party uses the same source of randomness across all simulations
     let rng = (0..3).map(|_| rng.fork()).collect::<Vec<_>>();

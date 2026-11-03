@@ -1,6 +1,7 @@
 <!-- TOC STARTS -->
 
 - [Running the protocol](#running-the-protocol)
+  * [Supported ECDSA schemes](#supported-ecdsa-schemes)
   * [Networking](#networking)
     + [Signer indices](#signer-indices)
   * [Execution ID](#execution-id)
