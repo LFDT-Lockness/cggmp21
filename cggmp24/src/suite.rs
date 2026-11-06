@@ -37,12 +37,6 @@ pub trait Suite: KeygenSuite<Curve = Self::_Curve, SecurityLevel = Self::_Securi
     type _Curve: generic_ec::Curve + generic_ec::core::coords::HasAffineX;
 }
 
-/// Hardcoded value for parameter $m$ of security level
-///
-/// Currently, security parameter $m$ is hardcoded to this constant. We're going to fix that
-/// once `feature(generic_const_exprs)` is stable.
-pub const M: usize = 128;
-
 /// Security level of the CGGMP24 protocol
 ///
 /// You should not implement this trait manually. Use [define_security_level] macro instead.
@@ -60,6 +54,9 @@ pub trait SecurityLevel: KeygenSecurityLevel {
     const ELL: usize;
     /// $\ell'$ parameter
     const ELL_PRIME: usize;
+
+    /// $m$ parameter
+    const M: usize;
 
     /// Hash algorithm suitable for that security level
     type Digest: digest::Digest<OutputSize = Self::DigestOutSize> + Clone + 'static;
@@ -181,10 +178,6 @@ pub use define_ciphersuite;
 ///     digest: sha2::Sha256,
 /// });
 /// ```
-///
-/// **Note:** currently, security parameter $m$ is hardcoded to the [`M = 128`](M) due to compiler limitations.
-/// Setting any other value of $m$ results into compilation error. We're going to fix that once `generic_const_exprs`
-/// feature is stable.
 #[macro_export]
 macro_rules! define_security_level {
     ($struct_name:ident {
@@ -194,7 +187,7 @@ macro_rules! define_security_level {
         epsilon: $e:expr,
         ell: $ell:expr,
         ell_prime: $ell_prime:expr,
-        m: 128,
+        m: $m:expr,
         digest: $digest:path,
     }) => {
         $($crate::suite::_internal::define_keygen_security_level! {
@@ -208,6 +201,7 @@ macro_rules! define_security_level {
             const EPSILON: usize = $e;
             const ELL: usize = $ell;
             const ELL_PRIME: usize = $ell_prime;
+            const M: usize = $m;
 
             type Digest = $digest;
             type DigestOutSize =
@@ -215,18 +209,6 @@ macro_rules! define_security_level {
             type DigestOutArray =
                 <Self::DigestOutSize as $crate::suite::_internal::digest::generic_array::ArrayLength<u8>>::ArrayType;
         }
-    };
-    ($struct_name:ident {
-        $(kappa_bits: $k:expr,)?
-        rsa_prime_bitlen: $rsa_prime_bitlen:expr,
-        rsa_pubkey_bitlen: $rsa_pubkey_bitlen:expr,
-        epsilon: $e:expr,
-        ell: $ell:expr,
-        ell_prime: $ell_prime:expr,
-        m: $m:tt,
-        digest: $digest:path,
-    }) => {
-        compile_error!(concat!("Currently, we can not set security parameter M to anything but 128 (you set m=", stringify!($m), ")"));
     };
 }
 
@@ -253,7 +235,7 @@ define_security_level!(SecurityLevel192 {
     epsilon: Self::KAPPA_BITS as usize * 2,
     ell: Self::KAPPA_BITS as usize,
     ell_prime: Self::KAPPA_BITS as usize * 5,
-    m: 128,
+    m: 192,
     digest: sha2::Sha384,
 });
 

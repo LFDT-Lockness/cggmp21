@@ -2,17 +2,14 @@ use generic_ec::{Curve, Scalar};
 use paillier_zk::backend::Integer;
 use paillier_zk::IntegerExt;
 use paillier_zk::{
-    paillier_affine_operation_in_range as pi_aff,
-    paillier_encryption_in_range_with_el_gamal as pi_enc_elg,
+    no_small_factor as pi_fac, paillier_affine_operation_in_range as pi_aff,
+    paillier_blum_modulus as pi_mod, paillier_encryption_in_range_with_el_gamal as pi_enc_elg,
 };
 use round_based::rounds_router::simple_store::RoundMsgs;
 use round_based::{MsgId, PartyIndex};
 
 use crate::suite::SecurityLevel;
-
-mod array_try_map;
-
-pub use self::array_try_map::array_try_map;
+use crate::zk::ring_pedersen_parameters as pi_prm;
 
 /// Converts `&Scalar<E>` into Integer
 pub fn scalar_to_pm_bignumber<E: Curve>(scalar: impl AsRef<Scalar<E>>) -> Integer {
@@ -29,6 +26,9 @@ pub fn scalar_to_pm_bignumber<E: Curve>(scalar: impl AsRef<Scalar<E>>) -> Intege
 pub struct SecurityParams {
     pub pi_aff: pi_aff::SecurityParams,
     pub pi_enc_elg: pi_enc_elg::SecurityParams,
+    pub pi_fac: pi_fac::SecurityParams,
+    pub pi_prm: pi_prm::SecurityParams,
+    pub pi_mod: pi_mod::SecurityParams,
 }
 
 impl SecurityParams {
@@ -43,6 +43,12 @@ impl SecurityParams {
                 l: L::ELL,
                 epsilon: L::EPSILON,
             },
+            pi_fac: pi_fac::SecurityParams {
+                l: L::ELL,
+                epsilon: L::EPSILON,
+            },
+            pi_prm: pi_prm::SecurityParams { m: L::M },
+            pi_mod: pi_mod::SecurityParams { m: L::M },
         }
     }
 }

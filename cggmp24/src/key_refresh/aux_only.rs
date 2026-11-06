@@ -70,8 +70,7 @@ pub struct MsgRound2<L: SecurityLevel> {
     #[udigest(as = utils::encoding::Integer)]
     pub t: Integer,
     /// $\hat \psi_i$
-    // this should be L::M instead, but no rustc support yet
-    pub params_proof: π_prm::Proof<{ crate::suite::M }>,
+    pub params_proof: π_prm::Proof,
     /// $\rho_i$
     // ideally it would be [u8; L::SECURITY_BYTES], but no rustc support yet
     #[serde(with = "hex")]
@@ -86,8 +85,7 @@ pub struct MsgRound2<L: SecurityLevel> {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MsgRound3 {
     /// $\psi_i$
-    // this should be L::M instead, but no rustc support yet
-    pub mod_proof: π_mod::NiProof<{ crate::suite::M }>,
+    pub mod_proof: π_mod::NiProof,
     /// $\phi_i^j$
     pub fac_proof: π_fac::NiProof,
 }
@@ -188,8 +186,11 @@ where
     let (my_pedersen_params, phi_hat_N, lambda) =
         utils::generate_pedersen_params(rng, hat_p, hat_q)?;
 
+    let security = utils::SecurityParams::new::<L>();
+
     tracer.stage("Prove Πprm (ψˆ_i)");
-    let hat_psi = π_prm::prove::<{ crate::suite::M }, L::Digest>(
+    let hat_psi = π_prm::prove::<L::Digest>(
+        &security.pi_prm,
         &unambiguous::ProofPrm { sid, prover: i },
         &mut rng,
         &my_pedersen_params,
@@ -370,7 +371,8 @@ where
 
     tracer.stage("Validate П_prm (ψˆ_i)");
     utils::collect_simple_blame(&decommitments, |j, d| {
-        π_prm::verify::<{ crate::suite::M }, L::Digest>(
+        π_prm::verify::<L::Digest>(
+            &security.pi_prm,
             &unambiguous::ProofPrm { sid, prover: j },
             &aux.pedersen_params[usize::from(j)],
             &d.params_proof,
@@ -387,7 +389,8 @@ where
 
     // common data for messages
     tracer.stage("Compute П_mod (ψ_i)");
-    let psi = π_mod::non_interactive::prove::<{ crate::suite::M }, L::Digest>(
+    let psi = π_mod::non_interactive::prove::<L::Digest>(
+        &security.pi_mod,
         &unambiguous::ProofMod {
             sid,
             rho: rho_bytes.as_ref(),
@@ -402,11 +405,7 @@ where
         &mut rng,
     )
     .map_err(Bug::PiMod)?;
-    tracer.stage("Assemble security params for П_fac (ψ_i)");
-    let π_fac_security = π_fac::SecurityParams {
-        l: L::ELL,
-        epsilon: L::EPSILON,
-    };
+    tracer.stage("Compute sqrt N");
     let n_sqrt = N.sqrt_ref().ok_or(Bug::NegativeModulus)?;
 
     // message to each party
@@ -429,7 +428,7 @@ where
                 p: &aux.p,
                 q: &aux.q,
             },
-            &π_fac_security,
+            &security.pi_fac,
             &mut rng,
         )
         .map_err(Bug::PiFac)?;
@@ -466,7 +465,8 @@ where
         &decommitments,
         &shares_msg_b,
         |j, decommitment, proof_msg| {
-            π_mod::non_interactive::verify::<{ crate::suite::M }, L::Digest>(
+            π_mod::non_interactive::verify::<L::Digest>(
+                &security.pi_mod,
                 &unambiguous::ProofMod {
                     sid,
                     rho: rho_bytes.as_ref(),
@@ -501,7 +501,7 @@ where
                     n: &decommitment.N,
                     n_root: &n_root,
                 },
-                &π_fac_security,
+                &security.pi_fac,
                 &proof_msg.fac_proof,
             )
             .map_err(|_| ())

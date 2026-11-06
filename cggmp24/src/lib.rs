@@ -93,6 +93,20 @@
 //! * All p2p messages must be encrypted \
 //!   Only the designated recipient should be able to read the message
 //!
+//! To avoid Denial-of-Service attacks, the network layer **must** limit incoming messages sizes
+//! to reasonable bounds. "Reasonable bounds" depend on your application, network stack, messages
+//! serialization format, etc. We suggest to run protocol multiple times in your environment, observe
+//! sizes of messages, and choose reasonable limits. Protocol produces messages of more or less the
+//! same size for the same ciphersuite and number of participants in the protocol.
+//!
+//! Note that protocol implementation does already enforce limits on sizes of untrusted inputs that
+//! come from untrusted parties: for instance, if we detect that an integer of Zero-Knowledge proof
+//! is bigger than what honest party could have produced, the message will be rejected early before
+//! engaging in any possibly computationally-exhaustive proof verification. However, this is not
+//! sufficient to rule out DoS attacks from large messages: if malicious party can send TBs of data
+//! without hitting any limit, that would easily overflow available RAM of the honest participant and
+//! cause DoS.
+//!
 //! #### Signer indices
 //! Our library uses indices to uniquely refer to particular signers sharing a key. Each index `i`
 //! is an unsigned integer `u16` with $0 \le i < n$ where `n` is the total number of parties.
