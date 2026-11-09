@@ -88,13 +88,16 @@ pub trait SecurityLevel: KeygenSecurityLevel {
 /// Size of exponents can be used to build a [multiexp table](paillier_zk::multiexp).
 ///
 /// Returns `(x_bits, y_bits)`
-pub fn max_exponents_size<L: SecurityLevel>() -> (u32, u32) {
-    use std::cmp;
-
-    let x_bits = cmp::max(
-        L::ELL as u32 + L::EPSILON as u32 + L::RSA_PRIME_BITLEN,
-        (L::ELL_PRIME + L::EPSILON) as _,
-    );
+pub const fn max_exponents_size<L: SecurityLevel>() -> (u32, u32) {
+    let x_bits = {
+        let a = L::ELL as u32 + L::EPSILON as u32 + L::RSA_PRIME_BITLEN;
+        let b = (L::ELL_PRIME + L::EPSILON) as u32;
+        if a > b {
+            a
+        } else {
+            b
+        }
+    };
     let y_bits = (L::ELL + L::EPSILON) as u32 + (L::RSA_PUBKEY_BITLEN + 4);
 
     (x_bits, y_bits)
