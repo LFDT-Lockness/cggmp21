@@ -253,14 +253,14 @@ where
 #[derive(Debug, displaydoc::Display)]
 #[cfg_attr(feature = "std", derive(thiserror::Error))]
 #[displaydoc("keygen protocol is failed to complete")]
-pub struct KeygenError(#[cfg_attr(feature = "std", source)] Reason);
+pub struct KeygenError(#[cfg_attr(feature = "std", source)] alloc::boxed::Box<Reason>);
 
 crate::errors::impl_from! {
     impl From for KeygenError {
-        err: KeygenAborted => KeygenError(Reason::Aborted(err)),
-        err: IoError => KeygenError(Reason::IoError(err)),
-        err: Bug => KeygenError(Reason::Bug(err)),
-        err: InvalidInput => KeygenError(Reason::InvalidInput(err)),
+        err: KeygenAborted => KeygenError(alloc::boxed::Box::new(Reason::Aborted(err))),
+        err: IoError => KeygenError(alloc::boxed::Box::new(Reason::IoError(err))),
+        err: Bug => KeygenError(alloc::boxed::Box::new(Reason::Bug(err))),
+        err: InvalidInput => KeygenError(alloc::boxed::Box::new(Reason::InvalidInput(err))),
     }
 }
 

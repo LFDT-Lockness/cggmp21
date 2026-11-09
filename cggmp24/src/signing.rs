@@ -1681,15 +1681,15 @@ enum ProtocolOutput<S: Suite> {
 /// Error indicating that signing protocol failed
 #[derive(Debug, Error)]
 #[error("signing protocol failed")]
-pub struct SigningError(#[source] Reason);
+pub struct SigningError(#[source] Box<Reason>);
 
 crate::errors::impl_from! {
     impl From for SigningError {
-        err: InvalidArgs => SigningError(Reason::InvalidArgs(err)),
-        err: InvalidKeyShare => SigningError(Reason::InvalidKeyShare(err)),
-        err: SigningAborted => SigningError(Reason::Aborted(err)),
-        err: IoError => SigningError(Reason::IoError(err)),
-        err: Bug => SigningError(Reason::Bug(err)),
+        err: InvalidArgs => SigningError(Box::new(Reason::InvalidArgs(err))),
+        err: InvalidKeyShare => SigningError(Box::new(Reason::InvalidKeyShare(err))),
+        err: SigningAborted => SigningError(Box::new(Reason::Aborted(err))),
+        err: IoError => SigningError(Box::new(Reason::IoError(err))),
+        err: Bug => SigningError(Box::new(Reason::Bug(err))),
     }
 }
 

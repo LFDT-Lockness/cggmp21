@@ -224,13 +224,13 @@ impl<'a, L: SecurityLevel> AuxInfoBuilder<'a, L> {
 /// Error of key refresh and aux info generation protocols
 #[derive(Debug, Error)]
 #[error("key refresh protocol failed to complete")]
-pub struct KeyRefreshError(#[source] Reason);
+pub struct KeyRefreshError(#[source] Box<Reason>);
 
 crate::errors::impl_from! {
     impl From for KeyRefreshError {
-        err: ProtocolAborted => KeyRefreshError(Reason::Aborted(err)),
-        err: IoError => KeyRefreshError(Reason::IoError(err)),
-        err: Bug => KeyRefreshError(Reason::InternalError(err)),
+        err: ProtocolAborted => KeyRefreshError(Box::new(Reason::Aborted(err))),
+        err: IoError => KeyRefreshError(Box::new(Reason::IoError(err))),
+        err: Bug => KeyRefreshError(Box::new(Reason::InternalError(err))),
         err: utils::GenPedersenError => Bug::GenPedersen(err).into(),
     }
 }
