@@ -18,6 +18,8 @@ pub use cggmp24_keygen::suite::SecurityLevel as KeygenSecurityLevel;
 /// Ciphersuite for CGGMP24 DKG protocol
 pub use cggmp24_keygen::suite::Suite as KeygenSuite;
 
+pub use cggmp24_keygen::suite::KappaBytes;
+
 #[cfg(feature = "hd-wallet")]
 pub use cggmp24_keygen::suite::SupportsHd;
 

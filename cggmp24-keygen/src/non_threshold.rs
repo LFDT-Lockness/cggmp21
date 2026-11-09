@@ -13,7 +13,7 @@ use crate::progress::Tracer;
 use crate::{
     errors::IoError,
     key_share::{CoreKeyShare, DirtyCoreKeyShare, DirtyKeyInfo, Validate},
-    suite::{SecurityLevel, Suite},
+    suite::Suite,
     utils, ExecutionId, InvalidInput,
 };
 
@@ -59,7 +59,7 @@ pub struct MsgRound2<S: Suite> {
     /// `rid_i`
     #[serde_as(as = "utils::HexOrBin")]
     #[udigest(as_bytes)]
-    pub rid: <S::SecurityLevel as SecurityLevel>::KappaBytes,
+    pub rid: crate::suite::KappaBytes<S>,
     /// $X_i$
     pub X: NonZero<Point<S::Curve>>,
     /// $A_i$
@@ -72,7 +72,7 @@ pub struct MsgRound2<S: Suite> {
     /// $u_i$
     #[serde(with = "hex::serde")]
     #[udigest(as_bytes)]
-    pub decommit: <S::SecurityLevel as SecurityLevel>::KappaBytes,
+    pub decommit: crate::suite::KappaBytes<S>,
 }
 /// Message from round 3
 #[derive(Clone, Serialize, Deserialize)]
@@ -164,7 +164,7 @@ where
     let x_i = NonZero::<SecretScalar<S::Curve>>::random(rng);
     let X_i = Point::generator() * &x_i;
 
-    let mut rid = <S::SecurityLevel as SecurityLevel>::KappaBytes::default();
+    let mut rid = crate::suite::KappaBytes::<S>::default();
     rng.fill_bytes(rid.as_mut());
 
     #[cfg(feature = "hd-wallet")]
@@ -187,7 +187,7 @@ where
         #[cfg(feature = "hd-wallet")]
         chain_code: chain_code_local,
         decommit: {
-            let mut nonce = <S::SecurityLevel as SecurityLevel>::KappaBytes::default();
+            let mut nonce = crate::suite::KappaBytes::<S>::default();
             rng.fill_bytes(nonce.as_mut());
             nonce
         },
@@ -310,10 +310,7 @@ where
     let rid = decommitments
         .iter_including_me(&my_decommitment)
         .map(|d| &d.rid)
-        .fold(
-            <S::SecurityLevel as SecurityLevel>::KappaBytes::default(),
-            utils::xor_array,
-        );
+        .fold(crate::suite::KappaBytes::<S>::default(), utils::xor_array);
     let challenge = Scalar::from_hash::<S::Digest>(&unambiguous::SchnorrPok {
         sid,
         prover: i,

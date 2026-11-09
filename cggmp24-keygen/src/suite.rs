@@ -266,3 +266,7 @@ define_security_level!(SecurityLevel128 { kappa_bits: 256 });
 #[derive(Clone)]
 pub struct SecurityLevel192;
 define_security_level!(SecurityLevel192 { kappa_bits: 48 * 8 });
+
+/// Alias to [kappa bytes](SecurityLevel::KappaBytes) associated type stored within security level
+/// of the [`Suite`]
+pub type KappaBytes<S> = <<S as Suite>::SecurityLevel as SecurityLevel>::KappaBytes;

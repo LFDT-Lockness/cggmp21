@@ -14,7 +14,7 @@ use crate::progress::Tracer;
 use crate::{
     errors::IoError,
     key_share::{CoreKeyShare, DirtyCoreKeyShare, DirtyKeyInfo, Validate, VssSetup},
-    suite::{SecurityLevel, Suite},
+    suite::Suite,
     utils, ExecutionId, InvalidInput,
 };
 
@@ -62,7 +62,7 @@ pub struct MsgRound2Broad<S: Suite> {
     /// `rid_i`
     #[serde_as(as = "utils::HexOrBin")]
     #[udigest(as_bytes)]
-    pub rid: <S::SecurityLevel as SecurityLevel>::KappaBytes,
+    pub rid: crate::suite::KappaBytes<S>,
     /// $\vec S_i$
     pub F: Polynomial<Point<S::Curve>>,
     /// $A_i$
@@ -75,7 +75,7 @@ pub struct MsgRound2Broad<S: Suite> {
     /// $u_i$
     #[serde(with = "hex::serde")]
     #[udigest(as_bytes)]
-    pub decommit: <S::SecurityLevel as SecurityLevel>::KappaBytes,
+    pub decommit: crate::suite::KappaBytes<S>,
 }
 /// Message from round 2 unicasted to each party
 #[derive(Clone, Serialize, Deserialize)]
@@ -176,7 +176,7 @@ where
     tracer.round_begins();
 
     tracer.stage("Sample rid_i, schnorr commitment, polynomial, chain_code");
-    let mut rid = <S::SecurityLevel as SecurityLevel>::KappaBytes::default();
+    let mut rid = crate::suite::KappaBytes::<S>::default();
     rng.fill_bytes(rid.as_mut());
 
     let (r, h) = schnorr_pok::prover_commits_ephemeral_secret::<S::Curve, _>(rng);
@@ -208,7 +208,7 @@ where
         #[cfg(feature = "hd-wallet")]
         chain_code: chain_code_local,
         decommit: {
-            let mut nonce = <S::SecurityLevel as SecurityLevel>::KappaBytes::default();
+            let mut nonce = crate::suite::KappaBytes::<S>::default();
             rng.fill_bytes(nonce.as_mut());
             nonce
         },
@@ -351,10 +351,7 @@ where
     let rid = decommitments
         .iter_including_me(&my_decommitment)
         .map(|d| &d.rid)
-        .fold(
-            <S::SecurityLevel as SecurityLevel>::KappaBytes::default(),
-            utils::xor_array,
-        );
+        .fold(crate::suite::KappaBytes::<S>::default(), utils::xor_array);
     #[cfg(feature = "hd-wallet")]
     let chain_code = if hd_enabled {
         tracer.stage("Compute chain_code");
