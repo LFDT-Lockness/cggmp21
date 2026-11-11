@@ -2264,7 +2264,8 @@ The signing protocol has two parts: one that takes the output from the presignat
 }
 \algoOutputs{partial signature $(r, \sigma_i) \in (\Z_q, \Z_q)$}
 \begin{algorithmic}[1]
-\State Set $r = \affineX{\Gamma}$ and $\sigma_i = \tilde k_i m + r \tilde \chi_i \bmod q$
+\State Set $\mu = H(\Encode[\text{rerandomize}](\Gamma, m))$ and $\tilde \Gamma = \mu \cdot \Gamma$
+\State Set $r = \affineX{\tilde \Gamma}$ and $\sigma_i = \mu^{-1} (\tilde k_i m + r \tilde \chi_i) \bmod q$
 \State \Return $(r, \sigma_i)$
 \end{algorithmic}
 \end{inlineAlgorithm}
@@ -2283,8 +2284,9 @@ The signing protocol has two parts: one that takes the output from the presignat
 }
 \algoOutputs{signature $(r, \sigma) \in (\Z_q, \Z_q)$}
 \begin{algorithmic}[1]
-\State Set $r := \affineX{\Gamma}$
-\State Verify that $\sigma_j \Gamma \? = m \tilde \Delta_j + r \tilde S_j$ for all $j \in [n]$
+\State Set $\mu = H(\Encode[\text{rerandomize}](\Gamma, m))$ and $\tilde \Gamma = \mu \cdot \Gamma$
+\State Set $r := \affineX{\tilde \Gamma}$
+\State Verify that $\sigma_j \tilde \Gamma \? = m \tilde \Delta_j + r \tilde S_j$ for all $j \in [n]$
 \State Let $\sigma = \sum_j \sigma_j \bmod q$
 \State \Return $(r, \sigma)$
 \end{algorithmic}
