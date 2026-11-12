@@ -24,7 +24,7 @@ pub trait Suite: Clone + Copy + Sync + Send + Debug + Eq + Ord + Hash + Default 
     type SecurityLevel: SecurityLevel;
 }
 
-/// [`Digest`] whose output is Unpin
+/// [`digest::Digest`] whose output is Unpin
 pub trait DigestUnpin:
     digest::Digest
     + digest::OutputSizeUser<OutputSize: digest::generic_array::ArrayLength<u8, ArrayType: Unpin>>
