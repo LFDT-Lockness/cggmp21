@@ -18,7 +18,7 @@ pub use cggmp24_keygen::suite::SecurityLevel as KeygenSecurityLevel;
 /// Ciphersuite for CGGMP24 DKG protocol
 pub use cggmp24_keygen::suite::Suite as KeygenSuite;
 
-pub use cggmp24_keygen::suite::KappaBytes;
+pub use cggmp24_keygen::suite::{DigestUnpin, KappaBytes};
 
 #[cfg(feature = "hd-wallet")]
 pub use cggmp24_keygen::suite::SupportsHd;
@@ -31,12 +31,12 @@ pub use cggmp24_keygen::suite::SupportsHd;
 ///   [`cggmp24_keygen::suite::SecurityLevel`]. We also require that digest defined in
 ///   [`SecurityLevel`] and in [`cggmp24_keygen::Suite`] is the same.
 /// * Points on curve expose affine x coordinate (otherwise, ECDSA signature cannot be computed).
-pub trait Suite: KeygenSuite<Curve = Self::_Curve, SecurityLevel = Self::_SecurityLevel> {
-    /// Dummy type to express bound that `SecurityLevel` must implement [`SecurityLevel`] trait defined in
-    /// this module (on top of [`KeygenSecurityLevel`]).
-    type _SecurityLevel: SecurityLevel<Digest = Self::Digest>;
-    /// Dummy type to express bound that points on `Curve` must expose affine x coordinate.
-    type _Curve: generic_ec::Curve + generic_ec::core::coords::HasAffineX;
+pub trait Suite:
+    KeygenSuite<
+    Curve: generic_ec::Curve + generic_ec::core::coords::HasAffineX,
+    SecurityLevel: SecurityLevel<Digest = Self::Digest>,
+>
+{
 }
 
 /// Security level of the CGGMP24 protocol
@@ -61,23 +61,7 @@ pub trait SecurityLevel: KeygenSecurityLevel {
     const M: usize;
 
     /// Hash algorithm suitable for that security level
-    type Digest: digest::Digest<OutputSize = Self::DigestOutSize> + Clone + 'static;
-
-    /// Dummy associated type to express that digest output must be `Unpin`
-    ///
-    /// Implementation should always write:
-    /// ```rust,ignore
-    /// type DigestOutSize = <Self::Digest as digest::OutputSizeUser>::OutputSize;
-    /// ```
-    type DigestOutSize: digest::generic_array::ArrayLength<u8, ArrayType = Self::DigestOutArray>;
-    /// Dummy associated type to express that digest output must be `Unpin`
-    ///
-    /// Implementation should always write:
-    /// ```rust,ignore
-    /// type DigestOutArray =
-    ///     <Self::DigestOutSize as digest::generic_array::ArrayLength<u8>>::ArrayType;
-    /// ```
-    type DigestOutArray: Unpin;
+    type Digest: digest::Digest + DigestUnpin + Clone + 'static;
 }
 
 /// Determines max size of exponents
@@ -150,10 +134,7 @@ macro_rules! define_ciphersuite {
                 $(hd: $hd,)?
             });
         )?
-        impl $crate::suite::Suite for $struct_name {
-            type _SecurityLevel = <$struct_name as $crate::suite::KeygenSuite>::SecurityLevel;
-            type _Curve = <$struct_name as $crate::suite::KeygenSuite>::Curve;
-        }
+        impl $crate::suite::Suite for $struct_name {}
     };
 }
 
@@ -209,10 +190,6 @@ macro_rules! define_security_level {
             const M: usize = $m;
 
             type Digest = $digest;
-            type DigestOutSize =
-                <Self::Digest as $crate::suite::_internal::digest::OutputSizeUser>::OutputSize;
-            type DigestOutArray =
-                <Self::DigestOutSize as $crate::suite::_internal::digest::generic_array::ArrayLength<u8>>::ArrayType;
         }
     };
 }

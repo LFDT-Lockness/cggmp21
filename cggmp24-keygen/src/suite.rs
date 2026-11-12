@@ -19,25 +19,22 @@ pub trait Suite: Clone + Copy + Sync + Send + Debug + Eq + Ord + Hash + Default 
     /// Curve
     type Curve: generic_ec::Curve;
     /// Hash algorithm
-    type Digest: digest::Digest<OutputSize = Self::DigestOutSize> + Clone + 'static;
+    type Digest: digest::Digest + DigestUnpin + Clone + 'static;
     /// Security level
     type SecurityLevel: SecurityLevel;
+}
 
-    /// Dummy associated type to express that digest output must be `Unpin`
-    ///
-    /// Implementation should always write:
-    /// ```rust,ignore
-    /// type DigestOutSize = <Self::Digest as digest::OutputSizeUser>::OutputSize;
-    /// ```
-    type DigestOutSize: digest::generic_array::ArrayLength<u8, ArrayType = Self::DigestOutArray>;
-    /// Dummy associated type to express that digest output must be `Unpin`
-    ///
-    /// Implementation should always write:
-    /// ```rust,ignore
-    /// type DigestOutArray =
-    ///     <Self::DigestOutSize as digest::generic_array::ArrayLength<u8>>::ArrayType;
-    /// ```
-    type DigestOutArray: Unpin;
+/// [`Digest`] whose output is Unpin
+pub trait DigestUnpin:
+    digest::Digest
+    + digest::OutputSizeUser<OutputSize: digest::generic_array::ArrayLength<u8, ArrayType: Unpin>>
+{
+}
+impl<D> DigestUnpin for D
+where
+    D: digest::Digest,
+    <<D as digest::OutputSizeUser>::OutputSize as digest::generic_array::ArrayLength<u8>>::ArrayType: Unpin,
+{
 }
 
 /// Ciphersuite that supports HD derivation
@@ -76,11 +73,6 @@ macro_rules! define_ciphersuite {
             type Curve = $curve;
             type Digest = $digest;
             type SecurityLevel = $security_level;
-
-            type DigestOutSize =
-                <Self::Digest as $crate::suite::_internal::digest::OutputSizeUser>::OutputSize;
-            type DigestOutArray =
-                <Self::DigestOutSize as $crate::suite::_internal::digest::generic_array::ArrayLength<u8>>::ArrayType;
         }
 
         $(
