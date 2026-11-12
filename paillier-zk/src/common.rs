@@ -5,10 +5,6 @@ use std::sync::Arc;
 use fast_paillier::backend::Integer;
 use generic_ec::Scalar;
 
-mod array_try_map;
-
-pub use self::array_try_map::array_try_map;
-
 /// Auxiliary data known to both prover and verifier
 #[cfg_attr(
     feature = "__internal_doctest",
@@ -136,6 +132,8 @@ pub enum InvalidProofReason {
     Conversion,
     #[error("invalid `n`")]
     InvalidN,
+    #[error("invalid proof length: expected {expected}, got {actual}")]
+    ProofLen { expected: usize, actual: usize },
 }
 
 impl InvalidProof {

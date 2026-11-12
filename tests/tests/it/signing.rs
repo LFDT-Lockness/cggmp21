@@ -1,15 +1,13 @@
 use std::iter;
 
 use cggmp24_tests::external_verifier::ExternalVerifier;
-use generic_ec::{coords::HasAffineX, Curve, Point};
 use rand::seq::SliceRandom;
 use rand::{Rng, RngCore};
 use rand_dev::DevRng;
-use sha2::Sha256;
 
 use cggmp24::key_share::AnyKeyShare;
 use cggmp24::signing::DataToSign;
-use cggmp24::ExecutionId;
+use cggmp24::{ExecutionId, Suite};
 
 cggmp24_tests::test_suite! {
     test: signing_works,
@@ -24,23 +22,22 @@ cggmp24_tests::test_suite! {
     }
 }
 
-fn signing_works<E, Hd>(t: Option<u16>, n: u16, reliable_broadcast: bool)
+fn signing_works<S, Hd>(t: Option<u16>, n: u16, reliable_broadcast: bool)
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Point<E>: HasAffineX<E>,
-    Hd: cggmp24_tests::OptionalHd<E>,
-    cggmp24_tests::PrecomputedKeyShares: cggmp24_tests::HasAuxOfLevel<E::SecurityLevel>,
+    S: Suite + ExternalVerifier,
+    Hd: cggmp24_tests::OptionalHd<S>,
+    cggmp24_tests::PrecomputedKeyShares: cggmp24_tests::HasAuxOfLevel<S::SecurityLevel>,
 {
     let mut rng = DevRng::new();
 
-    let shares = cggmp24_tests::cached::SHARES.get_shares::<E>(t, n, Hd::ENABLED);
+    let shares = cggmp24_tests::cached::SHARES.get_shares::<S>(t, n, Hd::ENABLED);
 
     let eid: [u8; 32] = rng.gen();
     let eid = ExecutionId::new(&eid);
 
     let mut original_message_to_sign = [0u8; 100];
     rng.fill_bytes(&mut original_message_to_sign);
-    let message_to_sign = DataToSign::digest::<Sha256>(&original_message_to_sign);
+    let message_to_sign = DataToSign::<S>::digest(&original_message_to_sign);
 
     let optional_hd = Hd::generate_derivation_path(&mut rng);
 
@@ -57,7 +54,6 @@ where
         let mut party_rng = rng.fork();
 
         let signing = cggmp24::signing(eid, i, participants, share)
-            .set_digest::<E::Digest>()
             .enforce_reliable_broadcast(reliable_broadcast);
 
         let signing = optional_hd.apply(signing);
@@ -73,7 +69,7 @@ where
     sig.verify(&public_key, &message_to_sign)
         .expect("signature is not valid");
 
-    E::ExVerifier::verify(&public_key, &sig, &original_message_to_sign)
+    <S as ExternalVerifier>::verify(&public_key, &sig, &original_message_to_sign)
         .expect("external verification failed")
 }
 
@@ -84,17 +80,15 @@ cggmp24_tests::test_suite! {
         t3n5: (Some(3), 5),
     }
 }
-
-fn signing_with_presigs<E, Hd>(t: Option<u16>, n: u16)
+fn signing_with_presigs<S, Hd>(t: Option<u16>, n: u16)
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Point<E>: HasAffineX<E>,
-    Hd: cggmp24_tests::OptionalHd<E>,
-    cggmp24_tests::PrecomputedKeyShares: cggmp24_tests::HasAuxOfLevel<E::SecurityLevel>,
+    S: Suite + ExternalVerifier,
+    Hd: cggmp24_tests::OptionalHd<S>,
+    cggmp24_tests::PrecomputedKeyShares: cggmp24_tests::HasAuxOfLevel<S::SecurityLevel>,
 {
     let mut rng = DevRng::new();
 
-    let shares = cggmp24_tests::cached::SHARES.get_shares::<E>(t, n, Hd::ENABLED);
+    let shares = cggmp24_tests::cached::SHARES.get_shares::<S>(t, n, Hd::ENABLED);
 
     let eid: [u8; 32] = rng.gen();
     let eid = ExecutionId::new(&eid);
@@ -116,7 +110,7 @@ where
         let optional_hd = optional_hd.clone();
 
         async move {
-            let signing = cggmp24::signing(eid, i, participants, share).set_digest::<E::Digest>();
+            let signing = cggmp24::signing(eid, i, participants, share);
             let signing = optional_hd.apply(signing);
             signing.generate_presignature(&mut party_rng, party).await
         }
@@ -129,13 +123,13 @@ where
     // and the derivation path (if hd is enabled)
     let mut original_message_to_sign = [0u8; 100];
     rng.fill_bytes(&mut original_message_to_sign);
-    let message_to_sign = DataToSign::digest::<Sha256>(&original_message_to_sign);
+    let message_to_sign = DataToSign::<S>::digest(&original_message_to_sign);
 
     // all presig commitments must be same
     for (i, (_, commitment)) in presigs.iter().enumerate() {
         assert_eq!(presigs[0].1, *commitment, "cmp(0, {i})")
     }
-    let (_, commitments) = presigs[0].clone();
+    let commitments = presigs[0].1.clone();
 
     let partial_signatures = presigs
         .into_iter()
@@ -152,7 +146,7 @@ where
         .verify(&public_key, &message_to_sign)
         .expect("signature is not valid");
 
-    E::ExVerifier::verify(&public_key, &signature, &original_message_to_sign)
+    <S as ExternalVerifier>::verify(&public_key, &signature, &original_message_to_sign)
         .expect("external verification failed")
 }
 
@@ -164,24 +158,22 @@ cggmp24_tests::test_suite! {
         t3n5: (Some(3), 5),
     }
 }
-
-fn signing_sync<E, Hd>(t: Option<u16>, n: u16)
+fn signing_sync<S, Hd>(t: Option<u16>, n: u16)
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Point<E>: HasAffineX<E>,
-    Hd: cggmp24_tests::OptionalHd<E>,
-    cggmp24_tests::PrecomputedKeyShares: cggmp24_tests::HasAuxOfLevel<E::SecurityLevel>,
+    S: Suite + ExternalVerifier,
+    Hd: cggmp24_tests::OptionalHd<S>,
+    cggmp24_tests::PrecomputedKeyShares: cggmp24_tests::HasAuxOfLevel<S::SecurityLevel>,
 {
     let mut rng = DevRng::new();
 
-    let shares = cggmp24_tests::cached::SHARES.get_shares::<E>(t, n, Hd::ENABLED);
+    let shares = cggmp24_tests::cached::SHARES.get_shares::<S>(t, n, Hd::ENABLED);
 
     let eid: [u8; 32] = rng.gen();
     let eid = ExecutionId::new(&eid);
 
     let mut original_message_to_sign = [0u8; 100];
     rng.fill_bytes(&mut original_message_to_sign);
-    let message_to_sign = DataToSign::digest::<Sha256>(&original_message_to_sign);
+    let message_to_sign = DataToSign::<S>::digest(&original_message_to_sign);
 
     let optional_hd = Hd::generate_derivation_path(&mut rng);
 
@@ -201,7 +193,7 @@ where
 
     for ((i, share), signer_rng) in (0..).zip(participants_shares).zip(&mut signer_rng) {
         simulation.add_party({
-            let signing = cggmp24::signing(eid, i, participants, share).set_digest::<E::Digest>();
+            let signing = cggmp24::signing(eid, i, participants, share);
             let signing = optional_hd.apply(signing);
 
             signing.sign_sync(signer_rng, &message_to_sign)
@@ -215,6 +207,6 @@ where
     sig.verify(&public_key, &message_to_sign)
         .expect("signature is not valid");
 
-    E::ExVerifier::verify(&public_key, &sig, &original_message_to_sign)
+    <S as ExternalVerifier>::verify(&public_key, &sig, &original_message_to_sign)
         .expect("external verification failed")
 }

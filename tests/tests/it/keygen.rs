@@ -1,10 +1,10 @@
 use std::iter;
 
-use generic_ec::{Curve, Point};
+use generic_ec::Point;
 use rand::{seq::SliceRandom, Rng};
 use rand_dev::DevRng;
 
-use cggmp24::{key_share::reconstruct_secret_key, ExecutionId};
+use cggmp24::{key_share::reconstruct_secret_key, ExecutionId, Suite};
 
 cggmp24_tests::test_suite! {
     test: keygen_works,
@@ -17,10 +17,10 @@ cggmp24_tests::test_suite! {
         n10_reliable: (10, true),
     }
 }
-fn keygen_works<E, Hd>(n: u16, reliable_broadcast: bool)
+fn keygen_works<S, Hd>(n: u16, reliable_broadcast: bool)
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Hd: cggmp24_tests::OptionalHd<E>,
+    S: Suite,
+    Hd: cggmp24_tests::OptionalHd<S>,
 {
     let mut rng = DevRng::new();
 
@@ -32,10 +32,8 @@ where
         let mut party_rng = rng.fork();
 
         async move {
-            let keygen = cggmp24::keygen::<E>(eid, i, n)
-                .set_security_level::<E::SecurityLevel>()
-                .set_digest::<E::Digest>()
-                .enforce_reliable_broadcast(reliable_broadcast);
+            let keygen =
+                cggmp24::keygen::<S>(eid, i, n).enforce_reliable_broadcast(reliable_broadcast);
 
             #[cfg(feature = "hd-wallet")]
             let keygen = keygen.hd_wallet(Hd::ENABLED);
@@ -47,7 +45,7 @@ where
     .expect_ok()
     .into_vec();
 
-    validate_keygen_output::<E, Hd>(&mut rng, &key_shares);
+    validate_keygen_output(&mut rng, &key_shares, Hd::ENABLED);
 }
 
 cggmp24_tests::test_suite! {
@@ -59,10 +57,10 @@ cggmp24_tests::test_suite! {
         t3n5_reliable: (3, 5, true),
     }
 }
-fn threshold_keygen_works<E, Hd>(t: u16, n: u16, reliable_broadcast: bool)
+fn threshold_keygen_works<S, Hd>(t: u16, n: u16, reliable_broadcast: bool)
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Hd: cggmp24_tests::OptionalHd<E>,
+    S: Suite,
+    Hd: cggmp24_tests::OptionalHd<S>,
 {
     let mut rng = DevRng::new();
 
@@ -74,9 +72,7 @@ where
         let mut party_rng = rng.fork();
 
         async move {
-            let keygen = cggmp24::keygen::<E>(eid, i, n)
-                .set_security_level::<E::SecurityLevel>()
-                .set_digest::<E::Digest>()
+            let keygen = cggmp24::keygen::<S>(eid, i, n)
                 .enforce_reliable_broadcast(reliable_broadcast)
                 .set_threshold(t);
 
@@ -90,7 +86,7 @@ where
     .expect_ok()
     .into_vec();
 
-    validate_keygen_output::<E, Hd>(&mut rng, &key_shares);
+    validate_keygen_output::<S::Curve>(&mut rng, &key_shares, Hd::ENABLED);
 }
 
 cggmp24_tests::test_suite! {
@@ -100,10 +96,10 @@ cggmp24_tests::test_suite! {
         t3n5: (3, 5),
     }
 }
-fn threshold_keygen_sync_works<E, Hd>(t: u16, n: u16)
+fn threshold_keygen_sync_works<S, Hd>(t: u16, n: u16)
 where
-    E: Curve + cggmp24_tests::CurveParams,
-    Hd: cggmp24_tests::OptionalHd<E>,
+    S: Suite,
+    Hd: cggmp24_tests::OptionalHd<S>,
 {
     let mut rng = DevRng::new();
 
@@ -117,10 +113,7 @@ where
     let mut simulation = round_based::sim::Simulation::with_capacity(n);
     for (i, party_rng) in (0..).zip(&mut party_rng) {
         simulation.add_party({
-            let keygen = cggmp24::keygen::<E>(eid, i, n)
-                .set_security_level::<E::SecurityLevel>()
-                .set_digest::<E::Digest>()
-                .set_threshold(t);
+            let keygen = cggmp24::keygen::<S>(eid, i, n).set_threshold(t);
 
             #[cfg(feature = "hd-wallet")]
             let keygen = keygen.hd_wallet(Hd::ENABLED);
@@ -135,12 +128,13 @@ where
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    validate_keygen_output::<E, Hd>(&mut rng, &key_shares);
+    validate_keygen_output(&mut rng, &key_shares, Hd::ENABLED);
 }
 
-pub(crate) fn validate_keygen_output<E: generic_ec::Curve, Hd: cggmp24_tests::OptionalHd<E>>(
+pub(crate) fn validate_keygen_output<E: generic_ec::Curve>(
     rng: &mut impl rand::RngCore,
     key_shares: &[cggmp24::IncompleteKeyShare<E>],
+    hd_enabled: bool,
 ) {
     for (i, key_share) in (0u16..).zip(key_shares) {
         assert_eq!(key_share.i, i);
@@ -153,7 +147,7 @@ pub(crate) fn validate_keygen_output<E: generic_ec::Curve, Hd: cggmp24_tests::Op
     }
 
     #[cfg(feature = "hd-wallet")]
-    if Hd::ENABLED {
+    if hd_enabled {
         assert!(key_shares[0].chain_code.is_some());
         for key_share in &key_shares[1..] {
             assert_eq!(key_share.chain_code, key_shares[0].chain_code);
@@ -163,6 +157,8 @@ pub(crate) fn validate_keygen_output<E: generic_ec::Curve, Hd: cggmp24_tests::Op
             assert_eq!(key_share.chain_code, None);
         }
     }
+    #[cfg(not(feature = "hd-wallet"))]
+    assert!(!hd_enabled);
 
     // Choose `t` random key shares and reconstruct a secret key
     let t = key_shares[0].min_signers();
@@ -173,4 +169,72 @@ pub(crate) fn validate_keygen_output<E: generic_ec::Curve, Hd: cggmp24_tests::Op
 
     let sk = reconstruct_secret_key(&t_shares).unwrap();
     assert_eq!(Point::generator() * sk, key_shares[0].shared_public_key);
+}
+
+#[test]
+fn threshold_keygen_validates_inputs() {
+    use cggmp24::suite::Secp256k1 as S;
+
+    let mut rng = DevRng::new();
+    let eid: [u8; 32] = rng.gen();
+    let eid = ExecutionId::new(&eid);
+
+    #[rustfmt::skip]
+    let test_suites = [
+        (0, 1, 3, "KeygenError(InvalidInput(InvalidThreshold { t: 1, n: 3 }))"),
+        (0, 2, 1, "KeygenError(InvalidInput(TooFewParties { n: 1 }))"),
+        (3, 2, 3, "KeygenError(InvalidInput(OwnIndex { i: 3, n: 3 }))"),
+    ];
+    for (i, t, n, expected_error) in test_suites {
+        let err = round_based::sim::run(1, |_i, party| {
+            let mut rng = rng.fork();
+            async move {
+                cggmp24::keygen::<S>(eid, i, n)
+                    .set_threshold(t)
+                    .start(&mut rng, party)
+                    .await
+            }
+        })
+        .unwrap()
+        .into_vec()
+        .pop()
+        .expect("there must be exactly one item in the simulation output")
+        .map(|_| {
+            // Ignore the protocol output if it succeeded
+        })
+        .expect_err("protocol must have aborted");
+
+        assert_eq!(format!("{err:?}"), expected_error);
+    }
+}
+
+#[test]
+fn nonthreshold_keygen_validates_inputs() {
+    use cggmp24::suite::Secp256k1 as S;
+
+    let mut rng = DevRng::new();
+    let eid: [u8; 32] = rng.gen();
+    let eid = ExecutionId::new(&eid);
+
+    #[rustfmt::skip]
+    let test_suites = [
+        (0, 1, "KeygenError(InvalidInput(TooFewParties { n: 1 }))"),
+        (3, 3, "KeygenError(InvalidInput(OwnIndex { i: 3, n: 3 }))"),
+    ];
+    for (i, n, expected_error) in test_suites {
+        let err = round_based::sim::run(1, |_i, party| {
+            let mut rng = rng.fork();
+            async move { cggmp24::keygen::<S>(eid, i, n).start(&mut rng, party).await }
+        })
+        .unwrap()
+        .into_vec()
+        .pop()
+        .expect("there must be exactly one item in the simulation output")
+        .map(|_| {
+            // Ignore the protocol output if it succeeded
+        })
+        .expect_err("protocol must have aborted");
+
+        assert_eq!(format!("{err:?}"), expected_error);
+    }
 }

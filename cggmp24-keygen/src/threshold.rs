@@ -1,7 +1,6 @@
 use alloc::vec::Vec;
 
-use digest::Digest;
-use generic_ec::{Curve, NonZero, Point, Scalar, SecretScalar};
+use generic_ec::{NonZero, Point, Scalar, SecretScalar};
 use generic_ec_zkp::{polynomial::Polynomial, schnorr_pok};
 use rand_core::{CryptoRng, RngCore};
 use round_based::{
@@ -15,8 +14,8 @@ use crate::progress::Tracer;
 use crate::{
     errors::IoError,
     key_share::{CoreKeyShare, DirtyCoreKeyShare, DirtyKeyInfo, Validate, VssSetup},
-    security_level::SecurityLevel,
-    utils, ExecutionId,
+    suite::Suite,
+    utils, ExecutionId, InvalidInput,
 };
 
 use super::{Bug, KeygenAborted, KeygenError};
@@ -30,17 +29,17 @@ macro_rules! prefixed {
 /// Message of key generation protocol
 #[derive(ProtocolMessage, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub enum Msg<E: Curve, L: SecurityLevel, D: Digest> {
+pub enum Msg<S: Suite> {
     /// Round 1 message
-    Round1(MsgRound1<D>),
+    Round1(MsgRound1<S>),
     /// Round 2a message
-    Round2Broad(MsgRound2Broad<E, L>),
+    Round2Broad(MsgRound2Broad<S>),
     /// Round 2b message
-    Round2Uni(MsgRound2Uni<E>),
+    Round2Uni(MsgRound2Uni<S>),
     /// Round 3 message
-    Round3(MsgRound3<E>),
+    Round3(MsgRound3<S>),
     /// Reliability check message (optional additional round)
-    ReliabilityCheck(MsgReliabilityCheck<D>),
+    ReliabilityCheck(MsgReliabilityCheck<S>),
 }
 
 /// Message from round 1
@@ -48,10 +47,10 @@ pub enum Msg<E: Curve, L: SecurityLevel, D: Digest> {
 #[serde(bound = "")]
 #[udigest(bound = "")]
 #[udigest(tag = prefixed!("round1"))]
-pub struct MsgRound1<D: Digest> {
+pub struct MsgRound1<S: Suite> {
     /// $V_i$
     #[udigest(as_bytes)]
-    pub commitment: digest::Output<D>,
+    pub commitment: digest::Output<S::Digest>,
 }
 /// Message from round 2 broadcasted to everyone
 #[serde_as]
@@ -59,15 +58,15 @@ pub struct MsgRound1<D: Digest> {
 #[serde(bound = "")]
 #[udigest(bound = "")]
 #[udigest(tag = prefixed!("round2_broad"))]
-pub struct MsgRound2Broad<E: Curve, L: SecurityLevel> {
+pub struct MsgRound2Broad<S: Suite> {
     /// `rid_i`
     #[serde_as(as = "utils::HexOrBin")]
     #[udigest(as_bytes)]
-    pub rid: L::KappaBytes,
+    pub rid: crate::suite::KappaBytes<S>,
     /// $\vec S_i$
-    pub F: Polynomial<Point<E>>,
+    pub F: Polynomial<Point<S::Curve>>,
     /// $A_i$
-    pub sch_commit: schnorr_pok::Commit<E>,
+    pub sch_commit: schnorr_pok::Commit<S::Curve>,
     /// Party contribution to chain code
     #[cfg(feature = "hd-wallet")]
     #[serde_as(as = "Option<utils::HexOrBin>")]
@@ -76,39 +75,39 @@ pub struct MsgRound2Broad<E: Curve, L: SecurityLevel> {
     /// $u_i$
     #[serde(with = "hex::serde")]
     #[udigest(as_bytes)]
-    pub decommit: L::KappaBytes,
+    pub decommit: crate::suite::KappaBytes<S>,
 }
 /// Message from round 2 unicasted to each party
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct MsgRound2Uni<E: Curve> {
+pub struct MsgRound2Uni<S: Suite> {
     /// $\sigma_{i,j}$
-    pub sigma: Scalar<E>,
+    pub sigma: Scalar<S::Curve>,
 }
 /// Message from round 3
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct MsgRound3<E: Curve> {
+pub struct MsgRound3<S: Suite> {
     /// $\psi_i$
-    pub sch_proof: schnorr_pok::Proof<E>,
+    pub sch_proof: schnorr_pok::Proof<S::Curve>,
 }
 /// Message parties exchange to ensure reliability of broadcast channel
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct MsgReliabilityCheck<D: Digest>(pub digest::Output<D>);
+pub struct MsgReliabilityCheck<S: Suite>(pub digest::Output<S::Digest>);
 
 mod unambiguous {
     use generic_ec::{Curve, NonZero, Point};
 
-    use crate::{ExecutionId, SecurityLevel};
+    use crate::{suite::Suite, ExecutionId};
 
     #[derive(udigest::Digestable)]
     #[udigest(tag = prefixed!("hash_commitment"))]
     #[udigest(bound = "")]
-    pub struct HashCom<'a, E: Curve, L: SecurityLevel> {
+    pub struct HashCom<'a, S: Suite> {
         pub sid: ExecutionId<'a>,
         pub party_index: u16,
-        pub decommitment: &'a super::MsgRound2Broad<E, L>,
+        pub decommitment: &'a super::MsgRound2Broad<S>,
     }
 
     #[derive(udigest::Digestable)]
@@ -126,13 +125,13 @@ mod unambiguous {
     #[derive(udigest::Digestable)]
     #[udigest(tag = prefixed!("echo_round"))]
     #[udigest(bound = "")]
-    pub struct Echo<'a, D: digest::Digest> {
+    pub struct Echo<'a, S: Suite> {
         pub sid: ExecutionId<'a>,
-        pub commitment: &'a super::MsgRound1<D>,
+        pub commitment: &'a super::MsgRound1<S>,
     }
 }
 
-pub async fn run_threshold_keygen<E, R, M, L, D>(
+pub async fn run_threshold_keygen<S, R, M>(
     mut tracer: Option<&mut dyn Tracer>,
     i: u16,
     t: u16,
@@ -142,38 +141,47 @@ pub async fn run_threshold_keygen<E, R, M, L, D>(
     rng: &mut R,
     party: M,
     #[cfg(feature = "hd-wallet")] hd_enabled: bool,
-) -> Result<CoreKeyShare<E>, KeygenError>
+) -> Result<CoreKeyShare<S::Curve>, KeygenError>
 where
-    E: Curve,
-    L: SecurityLevel,
-    D: Digest + Clone + 'static,
+    S: Suite,
     R: RngCore + CryptoRng,
-    M: Mpc<ProtocolMessage = Msg<E, L, D>>,
+    M: Mpc<ProtocolMessage = Msg<S>>,
 {
     tracer.protocol_begins();
+
+    // Validate inputs
+    if n <= 1 {
+        return Err(InvalidInput::TooFewParties { n }.into());
+    }
+    if !(i < n) {
+        return Err(InvalidInput::OwnIndex { i, n }.into());
+    }
+    if !(2 <= t && t <= n) {
+        return Err(InvalidInput::InvalidThreshold { t, n }.into());
+    }
 
     tracer.stage("Setup networking");
     let MpcParty { delivery, .. } = party.into_party();
     let (incomings, mut outgoings) = delivery.split();
 
-    let mut rounds = RoundsRouter::<Msg<E, L, D>>::builder();
-    let round1 = rounds.add_round(RoundInput::<MsgRound1<D>>::broadcast(i, n));
-    let round1_sync = rounds.add_round(RoundInput::<MsgReliabilityCheck<D>>::broadcast(i, n));
-    let round2_broad = rounds.add_round(RoundInput::<MsgRound2Broad<E, L>>::broadcast(i, n));
-    let round2_uni = rounds.add_round(RoundInput::<MsgRound2Uni<E>>::p2p(i, n));
-    let round3 = rounds.add_round(RoundInput::<MsgRound3<E>>::broadcast(i, n));
+    let mut rounds = RoundsRouter::<Msg<S>>::builder();
+    let round1 = rounds.add_round(RoundInput::<MsgRound1<S>>::broadcast(i, n));
+    let round1_sync = rounds.add_round(RoundInput::<MsgReliabilityCheck<S>>::broadcast(i, n));
+    let round2_broad = rounds.add_round(RoundInput::<MsgRound2Broad<S>>::broadcast(i, n));
+    let round2_uni = rounds.add_round(RoundInput::<MsgRound2Uni<S>>::p2p(i, n));
+    let round3 = rounds.add_round(RoundInput::<MsgRound3<S>>::broadcast(i, n));
     let mut rounds = rounds.listen(incomings);
 
     // Round 1
     tracer.round_begins();
 
     tracer.stage("Sample rid_i, schnorr commitment, polynomial, chain_code");
-    let mut rid = L::KappaBytes::default();
+    let mut rid = crate::suite::KappaBytes::<S>::default();
     rng.fill_bytes(rid.as_mut());
 
-    let (r, h) = schnorr_pok::prover_commits_ephemeral_secret::<E, _>(rng);
+    let (r, h) = schnorr_pok::prover_commits_ephemeral_secret::<S::Curve, _>(rng);
 
-    let f = Polynomial::<SecretScalar<E>>::sample(rng, usize::from(t) - 1);
+    let f = Polynomial::<SecretScalar<S::Curve>>::sample(rng, usize::from(t) - 1);
     let F = &f * &Point::generator();
     let sigmas = (0..n)
         .map(|j| {
@@ -200,12 +208,12 @@ where
         #[cfg(feature = "hd-wallet")]
         chain_code: chain_code_local,
         decommit: {
-            let mut nonce = L::KappaBytes::default();
+            let mut nonce = crate::suite::KappaBytes::<S>::default();
             rng.fill_bytes(nonce.as_mut());
             nonce
         },
     };
-    let hash_commit = udigest::hash::<D>(&unambiguous::HashCom {
+    let hash_commit = udigest::hash::<S::Digest>(&unambiguous::HashCom {
         sid,
         party_index: i,
         decommitment: &my_decommitment,
@@ -234,7 +242,7 @@ where
     // Optional reliability check
     if reliable_broadcast_enforced {
         tracer.stage("Hash received msgs (reliability check)");
-        let h_i = udigest::hash_iter::<D>(
+        let h_i = udigest::hash_iter::<S::Digest>(
             commitments
                 .iter_including_me(&my_commitment)
                 .map(|commitment| unambiguous::Echo { sid, commitment }),
@@ -305,7 +313,7 @@ where
 
     tracer.stage("Validate decommitments");
     let blame = utils::collect_blame(&commitments, &decommitments, |j, com, decom| {
-        let com_expected = udigest::hash::<D>(&unambiguous::HashCom {
+        let com_expected = udigest::hash::<S::Digest>(&unambiguous::HashCom {
             sid,
             party_index: j,
             decommitment: decom,
@@ -343,7 +351,7 @@ where
     let rid = decommitments
         .iter_including_me(&my_decommitment)
         .map(|d| &d.rid)
-        .fold(L::KappaBytes::default(), utils::xor_array);
+        .fold(crate::suite::KappaBytes::<S>::default(), utils::xor_array);
     #[cfg(feature = "hd-wallet")]
     let chain_code = if hd_enabled {
         tracer.stage("Compute chain_code");
@@ -370,16 +378,16 @@ where
         .sum::<Polynomial<_>>();
     let ys = (0..n)
         .map(|l| polynomial_sum.value(&Scalar::from(l + 1)))
-        .map(|y_j: Point<E>| NonZero::from_point(y_j).ok_or(Bug::ZeroShare))
+        .map(|y_j: Point<S::Curve>| NonZero::from_point(y_j).ok_or(Bug::ZeroShare))
         .collect::<Result<Vec<_>, _>>()?;
     tracer.stage("Compute sigma");
-    let sigma: Scalar<E> = sigmas_msg.iter().map(|msg| msg.sigma).sum();
+    let sigma: Scalar<S::Curve> = sigmas_msg.iter().map(|msg| msg.sigma).sum();
     let mut sigma = sigma + sigmas[usize::from(i)];
     let sigma = NonZero::from_secret_scalar(SecretScalar::new(&mut sigma)).ok_or(Bug::ZeroShare)?;
     debug_assert_eq!(Point::generator() * &sigma, ys[usize::from(i)]);
 
     tracer.stage("Calculate challenge");
-    let challenge = Scalar::from_hash::<D>(&unambiguous::SchnorrPok {
+    let challenge = Scalar::from_hash::<S::Digest>(&unambiguous::SchnorrPok {
         sid,
         prover: i,
         rid: rid.as_ref(),
@@ -411,7 +419,7 @@ where
 
     tracer.stage("Validate schnorr proofs");
     let blame = utils::collect_blame(&decommitments, &sch_proofs, |j, decom, sch_proof| {
-        let challenge = Scalar::from_hash::<D>(&unambiguous::SchnorrPok {
+        let challenge = Scalar::from_hash::<S::Digest>(&unambiguous::SchnorrPok {
             sid,
             prover: j,
             rid: rid.as_ref(),
@@ -429,7 +437,7 @@ where
     }
 
     tracer.stage("Derive resulting public key and other data");
-    let y: Point<E> = decommitments
+    let y: Point<S::Curve> = decommitments
         .iter_including_me(&my_decommitment)
         .map(|d| d.F.coefs()[0])
         .sum();

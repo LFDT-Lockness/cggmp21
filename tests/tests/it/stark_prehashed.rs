@@ -1,6 +1,6 @@
-use cggmp24::key_share::AnyKeyShare;
+use cggmp24::{key_share::AnyKeyShare, suite::Stark};
 use cggmp24_tests::{convert_from_stark_scalar, convert_stark_scalar};
-use generic_ec::{coords::HasAffineX, curves::Stark};
+use generic_ec::coords::HasAffineX;
 use rand::{seq::SliceRandom, Rng};
 use rand_dev::DevRng;
 

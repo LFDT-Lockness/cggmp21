@@ -408,6 +408,32 @@ pub mod interactive {
             aux.is_in_mult_group(&commitment.t),
         )?;
 
+        // Verify proof bounds
+        fail_if(
+            InvalidProofReason::RangeCheck(10),
+            proof
+                .z1
+                .is_in_half_pm(&(Integer::one() << (security.l_x + security.epsilon))),
+        )?;
+        fail_if(
+            InvalidProofReason::RangeCheck(11),
+            proof
+                .z2
+                .is_in_half_pm(&(Integer::one() << (security.l_y + security.epsilon))),
+        )?;
+        fail_if(
+            InvalidProofReason::RangeCheck(12),
+            proof.z3.is_in_half_pm(
+                &(&aux.rsa_modulo * (Integer::one() << (security.l_x + security.epsilon + 1))),
+            ),
+        )?;
+        fail_if(
+            InvalidProofReason::RangeCheck(13),
+            proof.z4.is_in_half_pm(
+                &(&aux.rsa_modulo * (Integer::one() << (security.l_x + security.epsilon + 1))),
+            ),
+        )?;
+
         // Verify statement
         {
             let lhs = {
@@ -432,12 +458,12 @@ pub mod interactive {
                     .oadd(&commitment.a, &e_at_d)
                     .map_err(|_| InvalidProofReason::PaillierOp)?
             };
-            fail_if_ne(InvalidProofReason::EqualityCheck(10), lhs, rhs)?;
+            fail_if_ne(InvalidProofReason::EqualityCheck(14), lhs, rhs)?;
         }
         {
             let lhs = Point::<C>::generator() * proof.z1.to_scalar();
             let rhs = commitment.b_x + data.x * challenge.to_scalar();
-            fail_if_ne(InvalidProofReason::EqualityCheck(11), lhs, rhs)?;
+            fail_if_ne(InvalidProofReason::EqualityCheck(15), lhs, rhs)?;
         }
         {
             let lhs = data
@@ -453,32 +479,20 @@ pub mod interactive {
                     .oadd(&commitment.b_y, &e_at_y)
                     .map_err(|_| InvalidProofReason::PaillierOp)?
             };
-            fail_if_ne(InvalidProofReason::EqualityCheck(12), lhs, rhs)?;
+            fail_if_ne(InvalidProofReason::EqualityCheck(16), lhs, rhs)?;
         }
         {
             let lhs = aux.combine(&proof.z1, &proof.z3)?;
             let s_to_e = aux.pow_mod(&commitment.s, challenge)?;
             let rhs = (&commitment.e * s_to_e).modulo(&aux.rsa_modulo);
-            fail_if_ne(InvalidProofReason::EqualityCheck(13), lhs, rhs)?;
+            fail_if_ne(InvalidProofReason::EqualityCheck(17), lhs, rhs)?;
         }
         {
             let lhs = aux.combine(&proof.z2, &proof.z4)?;
             let t_to_e = aux.pow_mod(&commitment.t, challenge)?;
             let rhs = (&commitment.f * t_to_e).modulo(&aux.rsa_modulo);
-            fail_if_ne(InvalidProofReason::EqualityCheck(14), lhs, rhs)?;
+            fail_if_ne(InvalidProofReason::EqualityCheck(18), lhs, rhs)?;
         }
-        fail_if(
-            InvalidProofReason::RangeCheck(15),
-            proof
-                .z1
-                .is_in_half_pm(&(Integer::one() << (security.l_x + security.epsilon))),
-        )?;
-        fail_if(
-            InvalidProofReason::RangeCheck(16),
-            proof
-                .z2
-                .is_in_half_pm(&(Integer::one() << (security.l_y + security.epsilon))),
-        )?;
         Ok(())
     }
 
@@ -637,7 +651,7 @@ mod test {
         let y = (Integer::one() << (security.l_y + security.epsilon - 1)) + 1;
         let r = run::<_, C, D>(&mut rng, security, x, y).expect_err("proof should not pass");
         match r.reason() {
-            InvalidProofReason::RangeCheck(16) => (),
+            InvalidProofReason::RangeCheck(11) => (),
             e => panic!("proof should not fail with: {e:?}"),
         }
     }
@@ -653,7 +667,7 @@ mod test {
         let y = Integer::from_rng_half_pm(&mut rng, &(Integer::one() << security.l_y));
         let r = run::<_, C, D>(&mut rng, security, x, y).expect_err("proof should not pass");
         match r.reason() {
-            InvalidProofReason::RangeCheck(15) => (),
+            InvalidProofReason::RangeCheck(10) => (),
             e => panic!("proof should not fail with: {e:?}"),
         }
     }

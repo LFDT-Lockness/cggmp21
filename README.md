@@ -11,6 +11,7 @@
 <!-- TOC STARTS -->
 
 - [Running the protocol](#running-the-protocol)
+  * [Supported ECDSA schemes](#supported-ecdsa-schemes)
   * [Networking](#networking)
     + [Signer indices](#signer-indices)
   * [Execution ID](#execution-id)
@@ -36,8 +37,8 @@ This crate implements:
 * Threshold (i.e., t-out-of-n) and non-threshold (i.e., n-out-of-n) key generation
 * (3+1)-round general threshold and non-threshold signing
 * Auxiliary info generation protocol
-* HD-wallets support based on [slip10] standard (compatible with [bip32]) \
-  Requires `hd-wallets` feature
+* HD-wallets support \
+  Requires `hd-wallet` feature
 
 A self-contained description of the protocols we implemented is available [here][the spec].
 
@@ -57,6 +58,21 @@ n-out-of-n keys. We have added support for arbitrary threshold $2 \le t \le n$, 
 it possible to opt out thresholdness so original CGGMP24 protocol can be carried out if needed.
 
 ## Running the protocol
+
+### Supported ECDSA schemes
+Many variations of ECDSA schemes exist. Our implementation is generic enough to support most of them.
+We provide several ciphersuites out-of-box that can be used to craft different flavors of signatures.
+
+| Ciphersuite | Feature | ECDSA Scheme |
+|-------------|---------|--------------|
+| `Secp256k1` | `suite-secp256k1` | The one used by Bitcoin, Ethereum and many other blockchains. Supports [bip32] non-hardened HD derivation. |
+| `Secp256r1` | `suite-secp256r1` | ECDSA-P256-SHA2-256. Supports [slip10] non-hardened HD derivation. |
+| `Secp384r1` | `suite-secp384r1` | ECDSA-P384-SHA2-384 |
+| `Stark`         | `suite-stark`     | The one used in Starknet. Supports custom non-hardened HD derivation method. |
+
+Library is not limited to the schemes above. You can define your own ciphersuite by using
+`define_ciphersuite` macro that will produce ECDSA signatures compatible with the scheme of
+your choice. See `suite` module for more details.
 
 ### Networking
 The most essential part of running an interactive protocol is to define how parties can communicate with
@@ -94,6 +110,20 @@ Whatever networking implementation you use, keep in mind that:
 * All p2p messages must be encrypted \
   Only the designated recipient should be able to read the message
 
+To avoid Denial-of-Service attacks, the network layer **must** limit incoming messages sizes
+to reasonable bounds. "Reasonable bounds" depend on your application, network stack, messages
+serialization format, etc. We suggest to run protocol multiple times in your environment, observe
+sizes of messages, and choose reasonable limits. Protocol produces messages of more or less the
+same size for the same ciphersuite and number of participants in the protocol.
+
+Note that protocol implementation does already enforce limits on sizes of untrusted inputs that
+come from untrusted parties: for instance, if we detect that an integer of Zero-Knowledge proof
+is bigger than what honest party could have produced, the message will be rejected early before
+engaging in any possibly computationally-exhaustive proof verification. However, this is not
+sufficient to rule out DoS attacks from large messages: if malicious party can send TBs of data
+without hitting any limit, that would easily overflow available RAM of the honest participant and
+cause DoS.
+
 #### Signer indices
 Our library uses indices to uniquely refer to particular signers sharing a key. Each index `i`
 is an unsigned integer `u16` with $0 \le i < n$ where `n` is the total number of parties.
@@ -122,20 +152,30 @@ for each of the signers) that will be used during the signing protocols. This pr
 run as follows:
 
 ```rust
+use cggmp24::suite::SecurityLevel128;
+
 // Prime generation can take a while
-let pregenerated_primes = cggmp24::PregeneratedPrimes::generate(&mut OsRng);
+let pregenerated_primes = cggmp24::PregeneratedPrimes::<SecurityLevel128>::generate(&mut OsRng);
 
 let eid = cggmp24::ExecutionId::new(b"execution id, unique per protocol execution");
 let i = /* signer index, same as at keygen */;
 let n = /* number of signers */;
 
-let aux_info = cggmp24::aux_info_gen(eid, i, n, pregenerated_primes)
+let aux_info = cggmp24::aux_info_gen::<SecurityLevel128>(eid, i, n, pregenerated_primes)
     .start(&mut OsRng, party)
     .await?;
 ```
 
 The auxiliary-data generation protocol is computationally heavy as it requires the generation
 of safe primes and involves several zero-knowledge (ZK) proofs.
+
+The protocol takes target security level as generic parameter (in this
+example, `SecurityLevel128`. It needs to match
+`Suite::SecurityLevel` of the ciphersuite that will
+be used afterwards. For instance, 128-bits security level will work with `suite::Secp256k1`
+and `suite::Stark`. However, `suite::Secp384r1` requires
+`SecurityLevel192`. Note that inappropriate security level cannot be
+provided to the wrong ciphersuite: the program will not compile.
 
 #### On reusability of the auxiliary data
 The CGGMP24 paper assumes that new auxiliary data is generated for each secret key that is shared.
@@ -145,10 +185,10 @@ can use the same auxiliary data for the secure sharing/usage of multiple keys.
 ### Distributed Key Generation (DKG)
 The DKG protocol involves all signers who will co-share a key. All signers need to agree on
 some basic parameters including the participants' indices, the execution ID, and the
-threshold value (i.e., t). The protocol can be executed as
+threshold value `t`. The protocol can be executed as:
 
 ```rust
-use cggmp24::supported_curves::Secp256k1;
+use cggmp24::suite::Secp256k1;
 
 let eid = cggmp24::ExecutionId::new(b"execution id, unique per protocol execution");
 let i = /* signer index (0 <= i < n) */;
@@ -162,13 +202,15 @@ let incomplete_key_share = cggmp24::keygen::<Secp256k1>(eid, i, n)
 ```
 
 The above produces an `IncompleteKeyShare`. An incomplete key share can be saved on disk by serializing using
-[`serde` crate][serde]. Treat this material appropriately as it contains sensitive information.
+[`serde` crate][serde], or manually, as all its fields are public. Treat this material appropriately as it
+contains sensitive information.
 
 Assuming auxiliary-data generation has already been done (see above), you can "complete" the
 key share using:
 
 ```rust
-let key_share = cggmp24::KeyShare::from_parts((incomplete_key_share, aux_info))?;
+use cggmp24::suite::Secp256k1;
+let key_share = cggmp24::KeyShare::<Secp256k1>::from_parts((incomplete_key_share, aux_info))?;
 ```
 
 ### Signing
@@ -186,7 +228,7 @@ let parties_indexes_at_keygen: [u16; MIN_SIGNERS] =
     /* parties_indexes_at_keygen[i] is the index the i-th party had at keygen */;
 let key_share = /* completed key share */;
 
-let data_to_sign = cggmp24::DataToSign::digest::<Sha256>(b"data to be signed");
+let data_to_sign = cggmp24::DataToSign::digest(b"data to be signed");
 
 let signature = cggmp24::signing(eid, i, &parties_indexes_at_keygen, &key_share)
     .sign(&mut OsRng, party, &data_to_sign)
@@ -213,12 +255,12 @@ which can be used to carry out the protocol. For instance, if you do presignatur
 `signing::SigningBuilder::generate_presignature_sync`.
 
 ## HD wallets support
-Library supports non-hardened deterministic key derivation based on [slip10] standard (compatible
-with [bip32]). It allows signers to generate a master key once, and then use it to instantaneously
-derive as many child keys as needed. Child key derivation takes place within signing protocol
-practically at no cost.
+Library supports non-hardened deterministic key derivation depending on the ciphersuite:
+[bip32] for [suite::Secp256k1], [slip10] for [suite::Secp256r1], etc. It allows signers to
+generate a master key once, and then use it to instantaneously derive as many child keys as
+needed. Child key derivation takes place within signing protocol practically at no cost.
 
-In order to use HD wallets, `hd-wallets` feature must be enabled. Then, a master key needs to be
+In order to use HD wallets, `hd-wallet` feature must be enabled. Then, a master key needs to be
 generated by running a regular key generation protocol with `hd_wallet`
 set to `true`.
 

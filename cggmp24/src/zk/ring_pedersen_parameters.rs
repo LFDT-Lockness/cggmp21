@@ -6,57 +6,58 @@ use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use thiserror::Error;
 
-struct Challenge<const M: usize> {
-    es: [bool; M],
+struct Challenge {
+    es: Vec<bool>,
+}
+
+/// Security parameters for proof
+#[derive(Debug, Clone, udigest::Digestable)]
+pub struct SecurityParams {
+    /// `m` in the paper
+    pub m: usize,
 }
 
 /// The ZK proof. Computed by [`prove`].
-///
-/// Parameter `M` is security level. The probability of an adversary generating
-/// a correct proof for incorrect data is $2^{-M}$. You can use M defined here
-/// as [`SECURITY`]
 #[serde_as]
 #[derive(Clone, Serialize, Deserialize, udigest::Digestable)]
-pub struct Proof<const M: usize> {
-    #[serde_as(as = "[_; M]")]
-    #[udigest(as = [crate::utils::encoding::Integer; M])]
-    pub commitment: [Integer; M],
-    #[serde_as(as = "[_; M]")]
-    #[udigest(as = [crate::utils::encoding::Integer; M])]
-    pub zs: [Integer; M],
+pub struct Proof {
+    #[udigest(as = Vec<crate::utils::encoding::Integer>)]
+    pub commitment: Vec<Integer>,
+    #[udigest(as = Vec<crate::utils::encoding::Integer>)]
+    pub zs: Vec<Integer>,
 }
 
-fn derive_challenge<const M: usize, D: Digest>(
+fn derive_challenge<D: Digest>(
+    security: &SecurityParams,
     shared_state: &impl udigest::Digestable,
     data: &crate::key_share::PedersenParams,
-    commitment: &[Integer; M],
-) -> Challenge<M> {
+    commitment: &Vec<Integer>,
+) -> Challenge {
     #[derive(udigest::Digestable)]
     #[udigest(tag = "dfns.ring_pedersen_parameters.seed")]
-    struct Seed<'a, S: udigest::Digestable, const M: usize> {
+    struct Seed<'a, S: udigest::Digestable> {
         shared_state: &'a S,
+        security_params: &'a SecurityParams,
         #[udigest(as = &crate::utils::encoding::Integer)]
         hat_N: &'a Integer,
         #[udigest(as = &crate::utils::encoding::Integer)]
         s: &'a Integer,
         #[udigest(as = &crate::utils::encoding::Integer)]
         t: &'a Integer,
-        #[udigest(as = &[crate::utils::encoding::Integer; M])]
-        commitment: &'a [Integer; M],
+        #[udigest(as = &Vec<crate::utils::encoding::Integer>)]
+        commitment: &'a Vec<Integer>,
     }
 
-    let mut rng = rand_hash::HashRng::<D, _>::from_seed(Seed::<_, M> {
+    let mut rng = rand_hash::HashRng::<D, _>::from_seed(Seed {
         shared_state,
+        security_params: security,
         hat_N: &data.hat_N,
         s: &data.s,
         t: &data.t,
         commitment,
     });
 
-    let mut es = [false; M];
-    es.iter_mut()
-        .zip(generate_bits(&mut rng))
-        .for_each(|(es_i, x)| *es_i = x);
+    let es = generate_bits(&mut rng).take(security.m).collect();
     Challenge { es }
 }
 
@@ -82,33 +83,31 @@ fn generate_bits(rng: &mut impl rand_core::RngCore) -> impl Iterator<Item = bool
 /// - `phi` - $φ(N) = (p-1)(q-1)$
 /// - `lambda` - λ such that $s = t^λ$
 /// - `N_crt` is CRT built for fast exponentiation on `data.N`
-pub fn prove<const M: usize, D: Digest>(
+pub fn prove<D: Digest>(
+    security: &SecurityParams,
     shared_state: &impl udigest::Digestable,
     rng: &mut impl rand_core::RngCore,
     data: &crate::key_share::PedersenParams,
     phi: &Integer,
     lambda: &Integer,
-) -> Result<Proof<M>, ZkError> {
-    let private_commitment: [Integer; M] =
-        crate::utils::array_try_map([(); M], |()| phi.random_below_ref(rng))
-            .map_err(Reason::RandomBelow)?;
-    let commitment = private_commitment.clone().map(|a| {
-        if let Some(crt) = &data.crt {
-            crt.exp(&data.t, &crt.prepare_exponent(&a))
-        } else {
-            data.t.pow_mod_ref(&a, &data.hat_N)
-        }
-    });
-    // TODO: since array::try_map is not stable yet, we have to be hacky here
-    let commitment = if commitment.iter().any(Option::is_none) {
-        return Err(Reason::PowMod.into());
-    } else {
-        // We made sure that every item in the array is `Some(_)`
-        #[allow(clippy::unwrap_used)]
-        commitment.map(Option::unwrap)
-    };
+) -> Result<Proof, ZkError> {
+    let private_commitment: Vec<Integer> = core::iter::repeat_with(|| phi.random_below_ref(rng))
+        .take(security.m)
+        .collect::<Result<_, fast_paillier::backend::InvalidInput>>()
+        .map_err(Reason::RandomBelow)?;
+    let commitment: Vec<Integer> = private_commitment
+        .iter()
+        .map(|a| {
+            if let Some(crt) = &data.crt {
+                crt.exp(&data.t, &crt.prepare_exponent(a))
+            } else {
+                data.t.pow_mod_ref(a, &data.hat_N)
+            }
+        })
+        .collect::<Option<_>>()
+        .ok_or(Reason::PowMod)?;
 
-    let challenge: Challenge<M> = derive_challenge::<M, D>(shared_state, data, &commitment);
+    let challenge: Challenge = derive_challenge::<D>(security, shared_state, data, &commitment);
 
     let mut zs = private_commitment;
     for (z_ref, e) in zs.iter_mut().zip(&challenge.es) {
@@ -122,12 +121,16 @@ pub fn prove<const M: usize, D: Digest>(
 
 /// Verify the proof. Derives determenistic challenge based on `shared_state`
 /// and `data`.
-pub fn verify<const M: usize, D: Digest>(
+pub fn verify<D: Digest>(
+    security: &SecurityParams,
     shared_state: &impl udigest::Digestable,
     data: &crate::key_share::PedersenParams,
-    proof: &Proof<M>,
+    proof: &Proof,
 ) -> Result<(), InvalidProof> {
     // Verify that inputs are in expected domains
+    if proof.zs.len() != security.m || proof.commitment.len() != security.m {
+        return Err(InvalidProof);
+    }
     if !data.s.in_mult_group_of(&data.hat_N) {
         return Err(InvalidProof);
     }
@@ -141,7 +144,8 @@ pub fn verify<const M: usize, D: Digest>(
     }
 
     // Verify statement
-    let challenge: Challenge<M> = derive_challenge::<M, D>(shared_state, data, &proof.commitment);
+    let challenge: Challenge =
+        derive_challenge::<D>(security, shared_state, data, &proof.commitment);
     for ((z, a), e) in proof.zs.iter().zip(&proof.commitment).zip(&challenge.es) {
         let lhs: Integer = data.t.pow_mod_ref(z, &data.hat_N).ok_or(InvalidProof)?;
         if *e {
@@ -186,6 +190,8 @@ mod test {
         let mut rng = rand_dev::DevRng::new();
         let shared_state = "shared state";
 
+        let security = super::SecurityParams { m: 16 };
+
         let p = utils::generate_blum_prime(&mut rng, 256).unwrap();
         let q = utils::generate_blum_prime(&mut rng, 256).unwrap();
         let n_crt = paillier_zk::fast_paillier::utils::CrtExp::build_n(&p, &q).unwrap();
@@ -205,15 +211,17 @@ mod test {
             crt: Some(n_crt),
         };
 
-        let proof: super::Proof<16> =
-            super::prove::<16, D>(&shared_state, &mut rng, &data, &phi, &lambda).unwrap();
-        super::verify::<16, D>(&shared_state, &data, &proof).expect("proof should pass");
+        let proof: super::Proof =
+            super::prove::<D>(&security, &shared_state, &mut rng, &data, &phi, &lambda).unwrap();
+        super::verify::<D>(&security, &shared_state, &data, &proof).expect("proof should pass");
     }
 
     #[test]
     fn failing() {
         let mut rng = rand_dev::DevRng::new();
         let shared_state = "shared state";
+
+        let security = super::SecurityParams { m: 16 };
 
         let p = utils::generate_blum_prime(&mut rng, 256).unwrap();
         let q = utils::generate_blum_prime(&mut rng, 256).unwrap();
@@ -235,9 +243,9 @@ mod test {
             crt: Some(n_crt),
         };
 
-        let proof: super::Proof<16> =
-            super::prove::<16, D>(&shared_state, &mut rng, &data, &phi, &lambda).unwrap();
-        if super::verify::<16, D>(&shared_state, &data, &proof).is_ok() {
+        let proof: super::Proof =
+            super::prove::<D>(&security, &shared_state, &mut rng, &data, &phi, &lambda).unwrap();
+        if super::verify::<D>(&security, &shared_state, &data, &proof).is_ok() {
             panic!("proof should fail");
         }
     }
