@@ -196,11 +196,11 @@ impl<S: Suite> AnyDataToSign<S> for PrehashedDataToSign<S> {
 /// never reused.
 pub struct Presignature<S: Suite> {
     /// $\Gamma$ component of presignature
-    pub Gamma: NonZero<Point<S::Curve>>,
+    Gamma: NonZero<Point<S::Curve>>,
     /// $\tilde k_i$ component of presignature
-    pub tilde_k: SecretScalar<S::Curve>,
+    tilde_k: SecretScalar<S::Curve>,
     /// $\tilde \chi_i$ component of presignature
-    pub tilde_chi: SecretScalar<S::Curve>,
+    tilde_chi: SecretScalar<S::Curve>,
 }
 
 /// [Presignature] that can be serialized/deserialized and cloned
