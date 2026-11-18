@@ -134,6 +134,7 @@ if $\ell$ is even, and
 $\pm \ell=\{-(\ell-1)/2, \dots, 0, \dots, (\ell-1)/2\}$
 if $\ell$ is odd.
 Let $\Byte = [256] = \{0, 1, \dots, 255\}$, i.e. $\Byte$ is all possible values of a byte, so $\Byte^*$ denotes a space of all bytestrings of any size, and $\Byte^n$ denotes a space of all bytestrings of length $n$. 
+$H : \Byte^* \to \Byte^\text{size}$ is a cryptographic hash function that takes bytestring of any size and outputs a bytestring of fixed size; it is chosen to be consistent with the target security level.
 We write $x \gets X$ to denote sampling a uniform element $x$ from a set~$X$.
 %, and $x \stackrel{s}{\gets} X$ to denote the process of deterministically mapping a seed $s$ to an element of $X$ that is computationally indistinguishable from uniform (assuming $s$ is uniform and unknown).
 
