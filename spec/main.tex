@@ -2264,6 +2264,8 @@ The signing protocol has two parts: one that takes the output from the presignat
 }
 \algoOutputs{partial signature $(r, \sigma_i) \in (\Z_q, \Z_q)$}
 \begin{algorithmic}[1]
+\State Erase presignature $(\Gamma, \tilde k_i, \tilde \chi_i)$: it must be no longer accessible
+       outside of this function call.
 \State Set $\mu \in \Z_q \setminus \{0\} = \hashtoscalar(\Encode[\text{rerandomize}](\Gamma, m))$ and $\tilde \Gamma = \mu \cdot \Gamma$
 \State Set $r = \affineX{\tilde \Gamma}$ and $\sigma_i = \mu^{-1} (\tilde k_i m + r \tilde \chi_i) \bmod q$
 \State \Return $(r, \sigma_i)$
