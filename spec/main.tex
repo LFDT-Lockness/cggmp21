@@ -134,6 +134,7 @@ if $\ell$ is even, and
 $\pm \ell=\{-(\ell-1)/2, \dots, 0, \dots, (\ell-1)/2\}$
 if $\ell$ is odd.
 Let $\Byte = [256] = \{0, 1, \dots, 255\}$, i.e. $\Byte$ is all possible values of a byte, so $\Byte^*$ denotes a space of all bytestrings of any size, and $\Byte^n$ denotes a space of all bytestrings of length $n$. 
+$H : \Byte^* \to \Byte^\text{size}$ is a cryptographic hash function that takes bytestring of any size and outputs a bytestring of fixed size; it is chosen to be consistent with the target security level.
 We write $x \gets X$ to denote sampling a uniform element $x$ from a set~$X$.
 %, and $x \stackrel{s}{\gets} X$ to denote the process of deterministically mapping a seed $s$ to an element of $X$ that is computationally indistinguishable from uniform (assuming $s$ is uniform and unknown).
 
@@ -403,12 +404,12 @@ Encoding function should satisfy these properties:
 \label{sec:hash-to-scalar}
 
 We use a hash-to-scalar function
-$$\hashtoscalar : \Byte^* \to \Z_q$$
+$$\hashtoscalar : \Byte^* \to \Z_q \setminus \{0\}$$
 that maps an encoded bytestring to a scalar uniformly distributed in~$\Z_q$.
 It is a secure hash function whose output is mapped into the scalar field (rather than left as a bytestring).
 
 To derive a scalar from protocol inputs with domain separation, we first encode the inputs and then apply hash-to-scalar:
-$$\hashtoscalar\bigl(\Encode[tag](x_1, \dots, x_n)\bigr) \in \Z_q.$$
+$$\hashtoscalar\bigl(\Encode[tag](x_1, \dots, x_n)\bigr) \in \Z_q \setminus \{0\}.$$
 Each tag in~$\Encode[tag](\cdots)$ ensures separation from other uses of~$\hashtoscalar$ and from~$\challengeni{\cdot}$ challenges used in zero-knowledge proofs.
 
 
@@ -2264,7 +2265,10 @@ The signing protocol has two parts: one that takes the output from the presignat
 }
 \algoOutputs{partial signature $(r, \sigma_i) \in (\Z_q, \Z_q)$}
 \begin{algorithmic}[1]
-\State Set $r = \affineX{\Gamma}$ and $\sigma_i = \tilde k_i m + r \tilde \chi_i \bmod q$
+\State Erase presignature $(\Gamma, \tilde k_i, \tilde \chi_i)$: it must be no longer accessible
+       outside of this function call.
+\State Set $\mu \in \Z_q \setminus \{0\} = \hashtoscalar(\Encode[\text{rerandomize}](\Gamma, m))$ and $\tilde \Gamma = \mu \cdot \Gamma$
+\State Set $r = \affineX{\tilde \Gamma}$ and $\sigma_i = \mu^{-1} (\tilde k_i m + r \tilde \chi_i) \bmod q$
 \State \Return $(r, \sigma_i)$
 \end{algorithmic}
 \end{inlineAlgorithm}
@@ -2283,8 +2287,9 @@ The signing protocol has two parts: one that takes the output from the presignat
 }
 \algoOutputs{signature $(r, \sigma) \in (\Z_q, \Z_q)$}
 \begin{algorithmic}[1]
-\State Set $r := \affineX{\Gamma}$
-\State Verify that $\sigma_j \Gamma \? = m \tilde \Delta_j + r \tilde S_j$ for all $j \in [n]$
+\State Set $\mu \in \Z_q \setminus \{0\} = \hashtoscalar(\Encode[\text{rerandomize}](\Gamma, m))$ and $\tilde \Gamma = \mu \cdot \Gamma$
+\State Set $r := \affineX{\tilde \Gamma}$
+\State Verify that $\sigma_j \tilde \Gamma \? = m \tilde \Delta_j + r \tilde S_j$ for all $j \in [n]$
 \State Let $\sigma = \sum_j \sigma_j \bmod q$
 \State \Return $(r, \sigma)$
 \end{algorithmic}

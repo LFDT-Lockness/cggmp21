@@ -424,6 +424,14 @@ mod unambiguous {
         pub sid: ExecutionId<'a>,
         pub ciphertexts: &'a super::MsgRound1a<S>,
     }
+
+    #[derive(udigest::Digestable)]
+    #[udigest(tag = prefixed!("presig-rerandomization"))]
+    #[udigest(bound = "")]
+    pub struct PresignatureRerandomization<E: generic_ec::Curve> {
+        pub Gamma: generic_ec::NonZero<generic_ec::Point<E>>,
+        pub message_to_sign: generic_ec::Scalar<E>,
+    }
 }
 
 /// Signing entry point
@@ -1499,10 +1507,24 @@ impl<S: Suite> Presignature<S> {
     /// can only be constructed when original message is known. Refer to [`PrehashedDataToSign`]
     /// docs to learn more about possible attack when signing a hash of the message without knowing
     /// the preimage.
-    pub fn issue_partial_signature(self, message_to_sign: DataToSign<S>) -> PartialSignature<S> {
+    pub fn issue_partial_signature(
+        mut self,
+        message_to_sign: DataToSign<S>,
+    ) -> PartialSignature<S> {
+        // Rerandomize presignature before using it
+        let mu = NonZero::<Scalar<_>>::from_hash::<S::Digest>(
+            &unambiguous::PresignatureRerandomization {
+                Gamma: self.Gamma,
+                message_to_sign: message_to_sign.to_scalar(),
+            },
+        );
+        let mu_inv = mu.invert();
+        self.Gamma *= mu;
+
+        // Issue partial signature
         let r = self.Gamma.x().to_scalar();
         let m = message_to_sign.to_scalar();
-        let sigma_i = self.tilde_k.as_ref() * m + r * self.tilde_chi.as_ref();
+        let sigma_i = mu_inv * (self.tilde_k.as_ref() * m + r * self.tilde_chi.as_ref());
         PartialSignature { sigma: sigma_i }
     }
 
@@ -1577,13 +1599,19 @@ impl<S: Suite> PartialSignature<S> {
         {
             None
         } else {
-            let r = commitments.Gamma.x().to_scalar();
+            let mu = NonZero::<Scalar<_>>::from_hash::<S::Digest>(
+                &unambiguous::PresignatureRerandomization {
+                    Gamma: commitments.Gamma,
+                    message_to_sign: m.to_scalar(),
+                },
+            );
+            let Gamma = mu * commitments.Gamma;
+            let r = Gamma.x().to_scalar();
             let r = NonZero::from_scalar(r)?;
             let m = m.to_scalar();
             for (partial_sig, commitment) in partial_signatures.iter().zip(&commitments.commitments)
             {
-                if partial_sig.sigma * commitments.Gamma
-                    != m * commitment.tilde_Delta + r * commitment.tilde_S
+                if partial_sig.sigma * Gamma != m * commitment.tilde_Delta + r * commitment.tilde_S
                 {
                     return None;
                 }
