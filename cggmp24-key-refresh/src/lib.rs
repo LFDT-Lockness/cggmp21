@@ -4,6 +4,15 @@
 //! regeneration. Both non-threshold (`n`-out-of-`n`) and threshold (`t`-out-of-`n`) refresh
 //! are supported
 //!
+//! ## Timeouts
+//!
+//! The protocol has no built-in timeout. A malicious party can stop sending messages, and the
+//! refresh then waits forever. Adding a local timeout around it is not a safe fix: an attacker
+//! can make the timeout fire for some honest parties but not others, so they end up disagreeing
+//! on whether the refresh finished. Handling this properly needs a separate protocol in which
+//! all honest parties agree that the timeout was reached and abort together. That is out of
+//! scope for this crate.
+//!
 //! [CGGMP24]: https://ia.cr/2021/060
 
 #![allow(non_snake_case, clippy::too_many_arguments)]
