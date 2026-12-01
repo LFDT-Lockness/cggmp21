@@ -62,6 +62,14 @@ fn trusted_dealer_generates_correct_shares<E: Curve>() {
                 shares[0].core.shared_public_key
             );
 
+            // A share given twice can't stand in for a missing one, or come as an extra
+            let mut replaced = t_shares.clone();
+            replaced[1] = replaced[0].clone();
+            assert!(reconstruct_secret_key(&replaced).is_err());
+            let mut appended = t_shares.clone();
+            appended.push(appended[0].clone());
+            assert!(reconstruct_secret_key(&appended).is_err());
+
             // Check that `reconstruct_secret_key` works well with more than `t` shares
             let k = rng.gen_range((n.min(t + 1))..=n);
             let k_shares = shares

@@ -605,6 +605,14 @@ pub fn reconstruct_secret_key<E: Curve>(
         .into());
     }
 
+    // Additive (n-out-of-n) reconstruction just sums the shares, so a repeated
+    // share would silently give a wrong key
+    let mut signers = key_shares.iter().map(|s| s.as_ref().i).collect::<Vec<_>>();
+    signers.sort_unstable();
+    if signers.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(ReconstructErrorReason::DuplicateKeyShares.into());
+    }
+
     if let Some(VssSetup { I, .. }) = vss {
         let S = key_shares.iter().map(|s| s.as_ref().i).collect::<Vec<_>>();
         let I = crate::utils::subset(&S, I).ok_or(ReconstructErrorReason::Subset)?;
@@ -649,6 +657,8 @@ enum ReconstructErrorReason {
         key shares were provided"
     )]
     TooFewKeyShares { len: usize, t: u16 },
+    #[displaydoc("the same key share was provided more than once")]
+    DuplicateKeyShares,
     #[displaydoc("subset function returned error (seems like a bug)")]
     Subset,
     #[displaydoc("interpolation failed (seems like a bug)")]
