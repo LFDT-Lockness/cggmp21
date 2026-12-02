@@ -2368,36 +2368,44 @@ Share-refresh protocol from~\cite[Figure~7]{cggmp24}, without Paillier/Pedersen 
                let $\vec X^* = (X^*_k)_{k \in [n]}$
     \end{algorithmic}
 
-    \item[\textbf{ACK.}] \
+    \item[\textbf{ACK Round.}] \
+    Each party proves knowledge of its new share and accepts one valid proof for every other party.
+    The first valid proof for a party is kept and relayed.
+    The round returns only after such a proof has been accepted for every party other than the local one.
     \begin{algorithmic}[1]
+        \State Let $\var{recvd}_i$ be an empty list of party indexes
+               \Comment{\parbox[t]{.32\linewidth}{parties other than $i$ whose proof of the new share has been accepted}}
         \State Compute $(A^*_i; \tau^*_i) \gets \commit{sch}()$
         \State Set $e^*_i \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_ack](\sid, i, \rid, A^*_i, \vec X^*)\bigr)$
         \State Set $\psi^*_i = \prove{sch}(e^*_i; \tau^*_i, x^*_i)$
-        \State The local $(A^*_i, \psi^*_i)$ fills slot $i$
         \State Send $(A^*_i, \psi^*_i)$ to all parties
-               \Comment{no relayed index}
-        \While{some slot in $[n]$ is empty} \Comment{an invalid or duplicate message does not abort}
+               \Comment{\parbox[t]{.32\linewidth}{no relayed index. $P_i$ already knows its own proof, so $i$ is not added to $\var{recvd}_i$ and $P_i$ does not wait to receive that proof back}}
+        \While{$\var{recvd}_i$ does not contain every index in $[n] \setminus \{i\}$}
+               \Comment{\parbox[t]{.32\linewidth}{a message that fails one of the checks below is ignored. The round does not abort}}
             \State Receive a message from $P_j$
-            \State A message $(A^*, \psi^*)$ with no relayed index is a candidate only for slot $j$
-            \State A message $(k, A^*, \psi^*)$ is a candidate only for slot $k$
-            \If{the candidate slot is outside $[n]$, or that slot is already filled}
+            \State Let $k$ be the relayed party index on the message, or $j$ when the message has none
+                   \Comment{\parbox[t]{.30\linewidth}{$k$ is the party who produced this proof. That same $k$ is the party index mixed into the challenge below}}
+            \If{$k = i$, or $k \notin [n]$, or $k$ is already in $\var{recvd}_i$}
                 \State Ignore the message
+                       \Comment{\parbox[t]{.30\linewidth}{this party's own proof, an index that is not a party, or a party whose proof was already accepted}}
             \Else
-                \State Let $k$ be the candidate slot
                 \State Set $e^*_k \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_ack](\sid, k, \rid, A^*, \vec X^*)\bigr)$
                 \If{$\verify{sch}(X^*_k, A^*, e^*_k, \psi^*)$}
-                    \State Store $(A^*_k, \psi^*_k) = (A^*, \psi^*)$ in slot $k$
-                    \State Send $(k, A^*_k, \psi^*_k)$ to all parties
+                    \State Append $k$ to $\var{recvd}_i$
+                           \Comment{$P_k$'s proof of its new share is now accepted}
+                    \State Send $(k, A^*, \psi^*)$ to all parties
+                           \Comment{\parbox[t]{.30\linewidth}{relay that proof so a party who has not accepted it yet can do so}}
                 \Else
                     \State Ignore the message
+                           \Comment{the proof does not show that $P_k$ knows its new share}
                 \EndIf
             \EndIf
         \EndWhile
         \State \Return $(\rid, x^*_i, \vec X^*)$
     \end{algorithmic}
 
-    A malformed $c_{j,i}$ makes its recipient abort before sending an ACK, so that ACK never exists.
-    Every party waits for an ACK for every index, and no honest party replaces its key share.
+    A malformed $c_{j,i}$ makes its recipient abort before sending an acknowledgement, so that acknowledgement never exists.
+    Every party waits until $\var{recvd}_i$ lists every party other than itself, and until then no honest party replaces its key share.
 
 \end{description}
 
@@ -2522,28 +2530,36 @@ Share-refresh protocol from~\cite[Figure~7]{cggmp24}, without Paillier/Pedersen 
         \State Let $\vec X^* = (X^*_k)_{k \in [n]}$
     \end{algorithmic}
 
-    \item[\textbf{ACK.}] \
+    \item[\textbf{ACK Round.}] \
+    Each party proves knowledge of its new share and accepts one valid proof for every other party.
+    The first valid proof for a party is kept and relayed.
+    The round returns only after such a proof has been accepted for every party other than the local one.
     \begin{algorithmic}[1]
+        \State Let $\var{recvd}_i$ be an empty list of party indexes
+               \Comment{\parbox[t]{.32\linewidth}{parties other than $i$ whose proof of the new share has been accepted}}
         \State Compute $(A^*_i; \tau^*_i) \gets \commit{sch}()$
         \State Set $e^*_i \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_ack](\sid, i, \rid, A^*_i, \vec X^*)\bigr)$
         \State Set $\psi^*_i = \prove{sch}(e^*_i; \tau^*_i, x^*_i)$
-        \State The local $(A^*_i, \psi^*_i)$ fills slot $i$
         \State Send $(A^*_i, \psi^*_i)$ to all parties
-               \Comment{no relayed index}
-        \While{some slot in $[n]$ is empty} \Comment{an invalid or duplicate message does not abort}
+               \Comment{\parbox[t]{.32\linewidth}{no relayed index. $P_i$ already knows its own proof, so $i$ is not added to $\var{recvd}_i$ and $P_i$ does not wait to receive that proof back}}
+        \While{$\var{recvd}_i$ does not contain every index in $[n] \setminus \{i\}$}
+               \Comment{\parbox[t]{.32\linewidth}{a message that fails one of the checks below is ignored. The round does not abort}}
             \State Receive a message from $P_j$
-            \State A message $(A^*, \psi^*)$ with no relayed index is a candidate only for slot $j$
-            \State A message $(k, A^*, \psi^*)$ is a candidate only for slot $k$
-            \If{the candidate slot is outside $[n]$, or that slot is already filled}
+            \State Let $k$ be the relayed party index on the message, or $j$ when the message has none
+                   \Comment{\parbox[t]{.30\linewidth}{$k$ is the party who produced this proof. That same $k$ is the party index mixed into the challenge below}}
+            \If{$k = i$, or $k \notin [n]$, or $k$ is already in $\var{recvd}_i$}
                 \State Ignore the message
+                       \Comment{\parbox[t]{.30\linewidth}{this party's own proof, an index that is not a party, or a party whose proof was already accepted}}
             \Else
-                \State Let $k$ be the candidate slot
                 \State Set $e^*_k \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_ack](\sid, k, \rid, A^*, \vec X^*)\bigr)$
                 \If{$\verify{sch}(X^*_k, A^*, e^*_k, \psi^*)$}
-                    \State Store $(A^*_k, \psi^*_k) = (A^*, \psi^*)$ in slot $k$
-                    \State Send $(k, A^*_k, \psi^*_k)$ to all parties
+                    \State Append $k$ to $\var{recvd}_i$
+                           \Comment{$P_k$'s proof of its new share is now accepted}
+                    \State Send $(k, A^*, \psi^*)$ to all parties
+                           \Comment{\parbox[t]{.30\linewidth}{relay that proof so a party who has not accepted it yet can do so}}
                 \Else
                     \State Ignore the message
+                           \Comment{the proof does not show that $P_k$ knows its new share}
                 \EndIf
             \EndIf
         \EndWhile
@@ -2551,7 +2567,7 @@ Share-refresh protocol from~\cite[Figure~7]{cggmp24}, without Paillier/Pedersen 
     \end{algorithmic}
 
     A malformed $c_{j,i}$ makes its recipient abort before sending an ACK, so that ACK never exists.
-    Every party waits for an ACK for every index, and no honest party replaces its key share.
+    Every party waits until $\var{recvd}_i$ lists every party other than itself, and until then no honest party replaces its key share.
 
 \end{description}
 

@@ -22,7 +22,7 @@ paillier-zk = { version = "0.7.0-alpha.4", path = "paillier-zk", default-feature
 fast-paillier = { version = "0.3.2", default-features = false }
 generic-ec = { version = "0.5", default-features = false }
 generic-ec-zkp = { version = "0.5", default-features = false }
-round-based = { version = "0.4.1", default-features = false }
+round-based = { version = "0.4.3", default-features = false }
 
 udigest = { version = "0.2.1", default-features = false }
 
@@ -49,12 +49,6 @@ hex = { version = "0.4", default-features = false }
 hd-wallet = { version = "0.7", default-features = false }
 
 generic-tests = "0.1"
-
-# Unreleased buffered-round API (https://github.com/LFDT-Lockness/round-based/pull/54).
-# That commit is crate version 0.4.3, which satisfies the 0.4.1 requirement above.
-# Drop this patch once the API is published.
-[patch.crates-io]
-round-based = { git = "https://github.com/LFDT-Lockness/round-based", rev = "dd5657ed8a3adde352437ecf461340c178ae6b10" }
 
 # Make the backend less slow in debug builds to speed up tests
 [profile.dev.package]

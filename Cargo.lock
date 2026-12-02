@@ -2142,7 +2142,8 @@ dependencies = [
 [[package]]
 name = "round-based"
 version = "0.4.3"
-source = "git+https://github.com/LFDT-Lockness/round-based?rev=dd5657ed8a3adde352437ecf461340c178ae6b10#dd5657ed8a3adde352437ecf461340c178ae6b10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6307b517c2ad183c4fe24d0b432f099ddd7320d921ccf77fe614d980686ec745"
 dependencies = [
  "futures-util",
  "phantom-type 0.3.1",
@@ -2154,7 +2155,8 @@ dependencies = [
 [[package]]
 name = "round-based-derive"
 version = "0.2.2"
-source = "git+https://github.com/LFDT-Lockness/round-based?rev=dd5657ed8a3adde352437ecf461340c178ae6b10#dd5657ed8a3adde352437ecf461340c178ae6b10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4afa4d5b318bcafae8a7ebc57c1cb7d4b2db7358293e34d71bfd605fd327cc13"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -1,3 +1,4 @@
+#![doc = include_str!("../README.md")]
 //! CGGMP24 key share refresh
 //!
 //! This crate implements share refresh from [CGGMP24] Figure 7 without Paillier/Pedersen
