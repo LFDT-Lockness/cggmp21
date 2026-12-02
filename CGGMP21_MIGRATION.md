@@ -6,7 +6,7 @@ recent CGGMP24 paper revision.
 
 There's many breaking changes in this release, so for convinience, we split them into several `alpha`
 releases. This instruction guides you through updating `cggmp21 v0.6` → `cggmp24 v0.7.0-alpha.1` →
-`v0.7.0-alpha.2` → `v0.7.0-alpha.3`.
+`v0.7.0-alpha.2` → `v0.7.0-alpha.3` → `v0.7.0`.
 
 ## Step 1: Update `Cargo.toml` to use `cggmp24 v0.7.0-alpha.1`
 The first step is to update your project's dependencies. Modify your `Cargo.toml` file to point to the
@@ -199,34 +199,189 @@ cargo clean
 cargo test
 ```
 
-## Step 11: Update `Cargo.toml` to use `cggmp24 v0.7.0-alpha.4`
-Update version of `cggmp24`:
+## Step 11: Update `Cargo.toml` to use `cggmp24 v0.7.0`
+Update version of `cggmp24` and, if you use them directly, `cggmp24-keygen`, `paillier-zk` and
+`key-share`:
 
 ```toml
 [dependencies]
-cggmp24 = "0.7.0-alpha.4"
+cggmp24 = "0.7.0"
+cggmp24-keygen = "0.7.0" # only if you're using
+paillier-zk = "0.7.0"    # them directly
+key-share = "0.7.1"      #
 ```
 
-## Step 12: New release of `generic-ec`
-In this release, a few deps were updated:
+This release also updates a few dependencies:
 * `generic-ec` to `v0.5`
-* `key-share` to `v0.7`
+* `hd-wallet` to `v0.7`
+* `fast-paillier` to `v0.4`
 
-If you use one of those dependency directly, make sure to update your `Cargo.toml`:
+If you use any of them directly, update your `Cargo.toml` as well:
 
 ```toml
 [dependencies]
-generic-ec = "0.5" # only if you're using
-key-share = "0.7"  # them directly
+generic-ec = "0.5"    # only if you're using
+hd-wallet = "0.7"     # them directly
+fast-paillier = "0.4" #
 ```
 
-Although the releases contain breaking changes, they are minimal, you're not likely to encounter
-any problems unless you implemented your own `generic_ec::Curve` (in this case, you need to change
-implementation of a few traits but that's it). Resolve any errors before proceeding.
+Although `generic-ec v0.5` contains breaking changes, they are minimal, you're not likely to
+encounter any problems unless you implemented your own `generic_ec::Curve` (in this case, you need
+to change implementation of a few traits but that's it). `fast-paillier v0.4` `Integer` API now
+returns errors in a few places where it used to panic or hang (e.g. sampling with a modulus `<= 1`),
+and `from_str_radix` is stricter about the accepted characters. Refer to the
+[`fast-paillier` changelog][fast-paillier-changelog] for the full list. Resolve any errors before
+proceeding.
 
-## Step 13: Compile and Test
+## Step 12: Ciphersuites
 
-At this point, your project should compile and work perfectly fine with `cggmp24 v0.7.0-alpha.3`.
+Previously, protocols were generic over three independent parameters: curve `E`, security level `L`
+and digest `D`, and `L` and `D` had defaults (`SecurityLevel128` and `Sha256`). This made it easy
+to run a curve with inconsistent parameters: for instance, `secp384r1` would silently run with the
+128-bit security level unless `.set_security_level::<SecurityLevel192>()` was called.
+
+Starting from `v0.7.0`, these parameters are bound together into a *ciphersuite*: a type implementing
+`cggmp24::suite::Suite` that defines the curve, the digest, the security level and the HD derivation
+algorithm (if any). Modules `cggmp24::security_level` and `cggmp24::supported_curves` are removed,
+everything lives in `cggmp24::suite` now.
+
+We provide a ciphersuite per supported curve:
+
+| Ciphersuite | Feature | Security level | Digest | HD derivation |
+|-------------|---------|----------------|--------|---------------|
+| `cggmp24::suite::Secp256k1` | `suite-secp256k1` | `SecurityLevel128` | SHA-256 | BIP32 (`hd_wallet::Slip10`) |
+| `cggmp24::suite::Secp256r1` | `suite-secp256r1` | `SecurityLevel128` | SHA-256 | SLIP10 |
+| `cggmp24::suite::Secp384r1` | `suite-secp384r1` | `SecurityLevel192` | SHA-384 | not supported |
+| `cggmp24::suite::Stark`     | `suite-stark`     | `SecurityLevel128` | SHA-256 | `hd_wallet::Stark` |
+
+If none of these match your setup (e.g. you use a different HD derivation algorithm or a custom
+security level), define your own ciphersuite with `cggmp24::suite::define_ciphersuite!` macro.
+Care must be taken: inconsistent choice of parameters may silently break security of the protocol.
+
+### Update `Cargo.toml` features
+* `curve-secp256k1`, `curve-secp256r1`, `curve-secp384r1`, `curve-stark` are renamed into
+  `suite-secp256k1`, `suite-secp256r1`, `suite-secp384r1`, `suite-stark`
+* `all-curves` is renamed into `all-suites`
+* `hd-slip10` and `hd-stark` are removed. The HD derivation algorithm is now part of the
+  ciphersuite, only `hd-wallet` feature needs to be enabled.
+
+### Update type parameters
+Replace the curve type with the ciphersuite type everywhere, and drop the security level and digest
+type parameters:
+
+| Before | After |
+|--------|-------|
+| `cggmp24::keygen::<Secp256k1>(eid, i, n)` (curve) | `cggmp24::keygen::<Secp256k1>(eid, i, n)` (ciphersuite) |
+| `KeyShare<E>`, `KeyShare<E, L>` | `KeyShare<S>` |
+| `DirtyKeyShare<E, L>` | `DirtyKeyShare<S>` |
+| `IncompleteKeyShare<E>` | `IncompleteKeyShare<S::Curve>` (unchanged, but note `S::Curve`) |
+| `AuxInfo`, `AuxInfo<L>` | `AuxInfo<L>` (no default, must be spelled out) |
+| `PregeneratedPrimes`, `PregeneratedPrimes<L>` | `PregeneratedPrimes<L>` (no default) |
+| `cggmp24::aux_info_gen(eid, i, n, primes)` | `cggmp24::aux_info_gen::<L>(eid, i, n, primes)` |
+| `keygen::msg::threshold::Msg<E, L, D>` | `keygen::msg::threshold::Msg<S>` |
+| `keygen::msg::non_threshold::Msg<E, L, D>` | `keygen::msg::non_threshold::Msg<S>` |
+| `key_refresh::msg::Msg<D, L>` | `key_refresh::msg::Msg<L>` |
+| `signing::msg::Msg<E, D>` | `signing::msg::Msg<S>` |
+| `Presignature<E>`, `PartialSignature<E>`, `Signature<E>` | `Presignature<S>`, `PartialSignature<S>`, `Signature<S>` |
+| `DataToSign<E>`, `PrehashedDataToSign<E>` | `DataToSign<S>`, `PrehashedDataToSign<S>` |
+| `trusted_dealer::builder::<E, L>(n)` | `trusted_dealer::builder::<S>(n)` |
+
+Note that the curve types from `generic_ec::curves` and the ciphersuite types share names
+(`Secp256k1`, `Stark`, ...). Make sure you import the ciphersuite from `cggmp24::suite`.
+
+### Removed builder methods
+* `KeygenBuilder::set_digest`, `KeygenBuilder::set_security_level`, `AuxInfoBuilder::set_digest`,
+  `SigningBuilder::set_digest`: digest and security level are defined by the ciphersuite. If you
+  used a custom digest or security level, define a custom ciphersuite instead.
+* `SigningBuilder::set_derivation_path_with_algo`: HD derivation algorithm is defined by the
+  ciphersuite, use `set_derivation_path` instead. `set_derivation_path` is only available when the
+  ciphersuite implements `cggmp24::suite::SupportsHd`.
+* `DataToSign::digest::<D>(msg)` and `DataToSign::from_digest::<D>(hash)` no longer take the
+  digest type: use `DataToSign::<S>::digest(msg)` and `DataToSign::<S>::from_digest(hash)`, the
+  digest is taken from the ciphersuite.
+
+### Custom security levels
+`cggmp24::suite::SecurityLevel` trait has two new items: `M` constant (`m` parameter; previously,
+`define_security_level!` only accepted `m: 128`, now any value is allowed) and `Digest` associated
+type. `define_security_level!` macro takes a new `digest:` parameter:
+
+```rust
+cggmp24::suite::define_security_level!(MyLevel {
+    kappa_bits: 256,
+    rsa_prime_bitlen: 1536,
+    rsa_pubkey_bitlen: 3071,
+    epsilon: 512,
+    ell: 256,
+    ell_prime: 1280,
+    m: 128,
+    digest: sha2::Sha256,
+});
+```
+
+Note that `SecurityLevel192` now uses `m = 192` and SHA-384 (previously, `m = 128` and SHA-256
+were used regardless of the security level).
+
+## Step 13: Presignatures are single-use on API level
+
+Reusing a presignature to sign two different messages leaks the private key. To prevent that,
+`cggmp24::signing::Presignature` no longer implements `Clone`, `Serialize` and `Deserialize`, and
+its fields are private. `Presignature::issue_partial_signature` consumes the presignature, so it
+cannot be used twice.
+
+If you need to store presignatures externally (e.g. in a database), enable
+`insecure-possible-presignature-reuse` feature and convert the presignature into
+`PresignatureOnWire` via `Presignature::dangerous_to_wire`, and back via
+`Presignature::dangerous_from_wire`. `PresignatureOnWire` implements `Clone`, `Serialize` and
+`Deserialize`. Its serde format is the same as `Presignature` had in `v0.7.0-alpha.3`, so previously
+stored presignatures can be deserialized. It is your responsibility to ensure that a presignature
+is never used twice.
+
+Additionally, presignatures are now re-randomized when consumed, so that the nonce of the resulting
+signature depends on the message being signed. This closes the gap analyzed in
+[Couteau and Makriyannis][presig-paper] for ECDSA with presignatures. This does not change the API,
+but partial signatures issued by `v0.7.0` cannot be combined with partial signatures issued by
+`v0.7.0-alpha.*` for the same presignature.
+
+## Step 14: Other API changes
+
+* `Signature::verify` takes `&NonZero<Point<E>>` as the public key. If you store the public key
+  as `Point<E>`, convert it via `NonZero::from_point(pk).ok_or(..)`. The public key stored in the
+  key share is already `NonZero`.
+* `PregeneratedPrimes` serde format has changed: it is now serialized as a plain array of 4
+  integers, and deserialization validates that the primes match the security level `L`. Primes
+  serialized with `v0.7.0-alpha.*` need to be re-serialized (or re-generated).
+* `cggmp24_keygen::keygen` validates its inputs: $n \ge 2$, $i < n$, and $2 \le t \le n$ for the
+  threshold DKG. Invalid inputs are reported as `KeygenError` instead of panics.
+* `key_share::reconstruct_secret_key` returns an error if the reconstructed secret key doesn't
+  match the public key.
+* If you use `paillier-zk` directly, $\Pi_\text{mod}$ (`paillier_blum_modulus`) `Challenge`,
+  `Proof` and `NiProof` are no longer generic over `const M`. Pass `m` via `SecurityParams { m }`
+  to `prove`, `verify` and `challenge`. `commit` and `challenge` now return `Result`.
+
+## Step 15: Upgrade all parties at once and regenerate auxiliary data
+
+Protocol messages of `v0.7.0` are not compatible with `v0.7.0-alpha.*`: hash encoding of
+integers, $\Pi_\text{prm}$ challenge derivation and $\Pi_\text{mod}$ proof encoding have changed.
+A party running `v0.7.0` cannot complete a protocol with a party running an earlier version, so
+all signers must be upgraded together.
+
+Key shares and auxiliary data generated with `v0.7.0-alpha.*` remain deserializable by `v0.7.0`.
+Note that key share validation is stricter now ($s, t \ne \pm 1$, Paillier moduli must be positive
+odd integers of the exact size). Honestly generated data passes these checks.
+
+However, we **recommend regenerating auxiliary data** after the upgrade. This release fixes a bug
+in the $\Pi_\text{prm}$ proof (the Fiat-Shamir challenge contained only 32 random bits instead of
+128), which allowed a malicious signer to register maliciously crafted Ring-Pedersen parameters
+that honest parties would accept. $\Pi_\text{prm}$ proofs are not persisted, so it is not possible
+to tell after the fact whether previously accepted parameters were forged. Regenerating auxiliary
+data with `v0.7.0` via `cggmp24::aux_info_gen()` rules this out. See the
+[security advisory][advisory-prm] for the details. The incomplete key share
+(`cggmp24::IncompleteKeyShare`) does not need to be regenerated: combine it with the new auxiliary
+data via `cggmp24::KeyShare::from_parts` as described in Step 3.
+
+## Step 16: Compile and Test
+
+At this point, your project should compile and work perfectly fine with `cggmp24 v0.7.0`.
 Make sure it is the case:
 
 ```bash
@@ -235,3 +390,7 @@ cargo test
 ```
 
 If it compiles and all tests pass successfully, then you've completed migration!
+
+[fast-paillier-changelog]: https://github.com/LFDT-Lockness/fast-paillier/blob/m/CHANGELOG.md
+[advisory-prm]: https://github.com/LFDT-Lockness/cggmp21/security/advisories/GHSA-8rvc-c42h-gjmq
+[presig-paper]: https://eprint.iacr.org/2026/2545

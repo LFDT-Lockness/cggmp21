@@ -319,7 +319,7 @@ checksum = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd"
 
 [[package]]
 name = "cggmp24"
-version = "0.7.0-alpha.4"
+version = "0.7.0"
 dependencies = [
  "cggmp24-keygen",
  "digest 0.10.7",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "cggmp24-keygen"
-version = "0.7.0-alpha.4"
+version = "0.7.0"
 dependencies = [
  "digest 0.10.7",
  "displaydoc",
@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "key-share"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "displaydoc",
  "generic-ec",
@@ -1918,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "paillier-zk"
-version = "0.7.0-alpha.4"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "digest 0.10.7",
