@@ -12,11 +12,11 @@ pre-releases. Changes below are relative to `cggmp21 v0.6`.
   The bug affected `cggmp21` up to `v0.6.3` (fixed in `cggmp21 v0.6.4`) and all `v0.7.0-alpha.*`
   pre-releases. $\Pi_\text{prm}$ proofs are not persisted, so forged proofs that may have been
   accepted in the past cannot be detected. We recommend to regenerate auxiliary data, see the
-  [migration manual][migration]. Read our [blog post][vuln-disclosure-2] for the details.
+  [migration manual][migration]. See the [security advisory][advisory-prm] for the details.
 * Presigning: a party was blamed for an invalid $\Pi_\text{enc-elg}$ proof only if **both** proofs
   $\psi^0$ and $\psi^1$ were invalid; an invalid $\psi^0$ accompanied by a valid $\psi^1$ was
   accepted. Both proofs are now required to be valid. Only `v0.7.0-alpha.*` pre-releases were
-  affected. Read our [blog post][vuln-disclosure-2] for the details. Verification of messages
+  affected. See the [security advisory][advisory-enc-elg] for the details. Verification of messages
   received from other parties was reworked across all protocols so that every check returns an
   explicit error.
 * Signing: the signers map (`parties_indexes_at_keygen`) is validated to be injective, and
@@ -142,8 +142,8 @@ to upgrade your existing key share data.
 [#234]: https://github.com/LFDT-Lockness/cggmp21/pull/234
 [#240]: https://github.com/LFDT-Lockness/cggmp21/pull/240
 [vuln-disclosure]: https://www.dfns.co/article/cggmp21-vulnerabilities-patched-and-explained
-<!-- TODO: link to the blog post describing the Π^prm and Π^enc-elg verification issues -->
-[vuln-disclosure-2]: TODO
+[advisory-prm]: https://github.com/LFDT-Lockness/cggmp21/security/advisories/GHSA-8rvc-c42h-gjmq
+[advisory-enc-elg]: https://github.com/LFDT-Lockness/cggmp21/security/advisories/GHSA-4rfx-jcfc-7v4p
 [presig-paper]: https://eprint.iacr.org/2026/2545
 [fast-paillier-changelog]: https://github.com/LFDT-Lockness/fast-paillier/blob/m/CHANGELOG.md
 [migration]: ./../CGGMP21_MIGRATION.md

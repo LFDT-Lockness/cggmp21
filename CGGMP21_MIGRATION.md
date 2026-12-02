@@ -374,8 +374,8 @@ in the $\Pi_\text{prm}$ proof (the Fiat-Shamir challenge contained only 32 rando
 128), which allowed a malicious signer to register maliciously crafted Ring-Pedersen parameters
 that honest parties would accept. $\Pi_\text{prm}$ proofs are not persisted, so it is not possible
 to tell after the fact whether previously accepted parameters were forged. Regenerating auxiliary
-data with `v0.7.0` via `cggmp24::aux_info_gen()` rules this out. Read our
-[blog post][vuln-disclosure-2] for the details. The incomplete key share
+data with `v0.7.0` via `cggmp24::aux_info_gen()` rules this out. See the
+[security advisory][advisory-prm] for the details. The incomplete key share
 (`cggmp24::IncompleteKeyShare`) does not need to be regenerated: combine it with the new auxiliary
 data via `cggmp24::KeyShare::from_parts` as described in Step 3.
 
@@ -392,6 +392,5 @@ cargo test
 If it compiles and all tests pass successfully, then you've completed migration!
 
 [fast-paillier-changelog]: https://github.com/LFDT-Lockness/fast-paillier/blob/m/CHANGELOG.md
-<!-- TODO: link to the blog post describing the Π^prm and Π^enc-elg verification issues -->
-[vuln-disclosure-2]: TODO
+[advisory-prm]: https://github.com/LFDT-Lockness/cggmp21/security/advisories/GHSA-8rvc-c42h-gjmq
 [presig-paper]: https://eprint.iacr.org/2026/2545
