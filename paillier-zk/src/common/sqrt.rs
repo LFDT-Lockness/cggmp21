@@ -37,8 +37,8 @@ pub fn find_residue(
     q: &Integer,
     n: &Integer,
 ) -> Option<(bool, bool, Integer)> {
-    let jp = y.modulo_ref(p).jacobi(p);
-    let jq = y.modulo_ref(q).jacobi(q);
+    let jp = y.modulo_ref(p).jacobi(p).ok()?;
+    let jq = y.modulo_ref(q).jacobi(q).ok()?;
     match (jp, jq) {
         (1, 1) => return Some((false, false, y.clone())),
         (-1, -1) => return Some((true, false, n - y)),
@@ -46,8 +46,8 @@ pub fn find_residue(
     }
 
     let y = (y * w).modulo(n);
-    let jp = y.modulo_ref(p).jacobi(p);
-    let jq = y.modulo_ref(q).jacobi(q);
+    let jp = y.modulo_ref(p).jacobi(p).ok()?;
+    let jq = y.modulo_ref(q).jacobi(q).ok()?;
     match (jp, jq) {
         (1, 1) => Some((false, true, y)),
         (-1, -1) => Some((true, true, n - y)),
@@ -56,11 +56,16 @@ pub fn find_residue(
 }
 
 /// Finds a element in Z*n that has jacobi symbol of -1
-pub fn sample_invertible_with_neg_jacobi<R: RngCore>(n: &Integer, rng: &mut R) -> Integer {
+///
+/// Requires odd `n >= 3`. Returns an error if invalid `n` is provided.
+pub fn sample_invertible_with_neg_jacobi<R: RngCore>(
+    n: &Integer,
+    rng: &mut R,
+) -> Result<Integer, fast_paillier::backend::InvalidInput> {
     loop {
-        let w = Integer::sample_in_mult_group_of(rng, n);
-        if w.jacobi(n) == -1 {
-            break w;
+        let w = Integer::sample_in_mult_group_of(rng, n)?;
+        if w.jacobi(n)? == -1 {
+            break Ok(w);
         }
     }
 }

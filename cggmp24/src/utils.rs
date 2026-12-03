@@ -2,13 +2,14 @@ use generic_ec::{Curve, Scalar};
 use paillier_zk::backend::Integer;
 use paillier_zk::IntegerExt;
 use paillier_zk::{
-    paillier_affine_operation_in_range as pi_aff,
-    paillier_encryption_in_range_with_el_gamal as pi_enc_elg,
+    no_small_factor as pi_fac, paillier_affine_operation_in_range as pi_aff,
+    paillier_blum_modulus as pi_mod, paillier_encryption_in_range_with_el_gamal as pi_enc_elg,
 };
 use round_based::rounds_router::simple_store::RoundMsgs;
 use round_based::{MsgId, PartyIndex};
 
-use crate::security_level::SecurityLevel;
+use crate::suite::SecurityLevel;
+use crate::zk::ring_pedersen_parameters as pi_prm;
 
 /// Converts `&Scalar<E>` into Integer
 pub fn scalar_to_pm_bignumber<E: Curve>(scalar: impl AsRef<Scalar<E>>) -> Integer {
@@ -25,6 +26,9 @@ pub fn scalar_to_pm_bignumber<E: Curve>(scalar: impl AsRef<Scalar<E>>) -> Intege
 pub struct SecurityParams {
     pub pi_aff: pi_aff::SecurityParams,
     pub pi_enc_elg: pi_enc_elg::SecurityParams,
+    pub pi_fac: pi_fac::SecurityParams,
+    pub pi_prm: pi_prm::SecurityParams,
+    pub pi_mod: pi_mod::SecurityParams,
 }
 
 impl SecurityParams {
@@ -39,6 +43,12 @@ impl SecurityParams {
                 l: L::ELL,
                 epsilon: L::EPSILON,
             },
+            pi_fac: pi_fac::SecurityParams {
+                l: L::ELL,
+                epsilon: L::EPSILON,
+            },
+            pi_prm: pi_prm::SecurityParams { m: L::M },
+            pi_mod: pi_mod::SecurityParams { m: L::M },
         }
     }
 }
@@ -82,62 +92,54 @@ impl AbortBlame {
     }
 }
 
-/// Filter returns `true` for every __faulty__ message pair
-pub fn collect_blame<D, P, F>(
+/// Checks every pair of messages of each participant with `verify_fn`. Returns `Err(list)` if at
+/// least one party didn't pass the verification. List contains all failures.
+pub fn collect_blame<D, P, E, F>(
     data_messages: &RoundMsgs<D>,
     proof_messages: &RoundMsgs<P>,
-    mut filter: F,
-) -> Vec<AbortBlame>
+    mut verify_fn: F,
+) -> Result<(), Vec<(AbortBlame, E)>>
 where
-    F: FnMut(PartyIndex, &D, &P) -> bool,
+    F: FnMut(PartyIndex, &D, &P) -> Result<(), E>,
 {
-    data_messages
+    let faulty_parties = data_messages
         .iter_indexed()
         .zip(proof_messages.iter_indexed())
         .filter_map(|((j, data_msg_id, data), (_, proof_msg_id, proof))| {
-            if filter(j, data, proof) {
-                Some(AbortBlame::new(j, data_msg_id, proof_msg_id))
-            } else {
-                None
-            }
+            verify_fn(j, data, proof)
+                .err()
+                .map(|err| (AbortBlame::new(j, data_msg_id, proof_msg_id), err))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    if !faulty_parties.is_empty() {
+        Err(faulty_parties)
+    } else {
+        Ok(())
+    }
 }
 
-/// Filter returns `Some(data)` for every __faulty__ message pair
-pub fn collect_blame_with_data<D, P, T, F>(
-    data_messages: &RoundMsgs<D>,
-    proof_messages: &RoundMsgs<P>,
-    mut filter: F,
-) -> Vec<(AbortBlame, T)>
+/// Checks every message of each participant with `verify_fn`. Returns `Err(list)` if at least one
+/// party didn't pass the verification. List contains all failures.
+pub fn collect_simple_blame<D, E, F>(
+    messages: &RoundMsgs<D>,
+    mut verify_fn: F,
+) -> Result<(), Vec<(AbortBlame, E)>>
 where
-    F: FnMut(PartyIndex, &D, &P) -> Option<T>,
+    F: FnMut(u16, &D) -> Result<(), E>,
 {
-    data_messages
-        .iter_indexed()
-        .zip(proof_messages.iter_indexed())
-        .filter_map(|((j, data_msg_id, data), (_, proof_msg_id, proof))| {
-            filter(j, data, proof).map(|data| (AbortBlame::new(j, data_msg_id, proof_msg_id), data))
-        })
-        .collect()
-}
-
-/// Filter returns `true` for every __faulty__ message. Data and proof are set
-/// to the same message.
-pub fn collect_simple_blame<D, F>(messages: &RoundMsgs<D>, mut filter: F) -> Vec<AbortBlame>
-where
-    F: FnMut(u16, &D) -> bool,
-{
-    messages
+    let faulty_parties = messages
         .iter_indexed()
         .filter_map(|(j, msg_id, data)| {
-            if filter(j, data) {
-                Some(AbortBlame::new(j, msg_id, msg_id))
-            } else {
-                None
-            }
+            verify_fn(j, data)
+                .err()
+                .map(|err| (AbortBlame::new(j, msg_id, msg_id), err))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    if !faulty_parties.is_empty() {
+        Err(faulty_parties)
+    } else {
+        Ok(())
+    }
 }
 
 /// Iterate peers of i-th party
@@ -162,12 +164,15 @@ pub fn subset<T: Clone, I: Into<usize> + Copy>(indexes: &[I], list: &[T]) -> Opt
 ///
 /// Only supposed to be used in the tests.
 #[cfg(test)]
-pub fn generate_blum_prime(rng: &mut impl rand_core::RngCore, bits_size: u32) -> Integer {
+pub fn generate_blum_prime(
+    rng: &mut impl rand_core::RngCore,
+    bits_size: u32,
+) -> Result<Integer, crate::fast_paillier::backend::InvalidInput> {
     loop {
-        let n = Integer::generate_prime(rng, bits_size);
+        let n = Integer::generate_prime(rng, bits_size)?;
 
         if n.mod_u(4) == 3 {
-            break n;
+            break Ok(n);
         }
     }
 }
@@ -179,17 +184,19 @@ pub fn generate_pedersen_params(
     q: Integer,
 ) -> Result<(crate::key_share::PedersenParams, Integer, Integer), GenPedersenError> {
     let crt = paillier_zk::fast_paillier::utils::CrtExp::build_n(&p, &q)
-        .ok_or(GenPedersenError::BuildCrt)?;
+        .ok_or(GenPedersenErrorReason::BuildCrt)?;
     let N = &p * &q;
     let phi_N = (&p - 1u8) * (&q - 1u8);
 
-    let r = Integer::sample_in_mult_group_of(rng, &N);
-    let lambda = Integer::random_below(phi_N.clone() >> 2, rng);
+    let r =
+        Integer::sample_in_mult_group_of(rng, &N).map_err(|_| GenPedersenErrorReason::InvalidPQ)?;
+    let lambda = Integer::random_below(phi_N.clone() >> 2, rng)
+        .map_err(|_| GenPedersenErrorReason::InvalidPQ)?;
 
     let t = r.square().modulo(&N);
     let s = crt
         .exp(&t, &crt.prepare_exponent(&lambda))
-        .ok_or(GenPedersenError::PowMod)?;
+        .ok_or(GenPedersenErrorReason::PowMod)?;
 
     let params = crate::key_share::PedersenParams {
         hat_N: N,
@@ -203,7 +210,13 @@ pub fn generate_pedersen_params(
 }
 
 #[derive(thiserror::Error, Debug)]
-pub enum GenPedersenError {
+#[error(transparent)]
+pub struct GenPedersenError(#[from] GenPedersenErrorReason);
+
+#[derive(thiserror::Error, Debug)]
+enum GenPedersenErrorReason {
+    #[error("invalid p, q")]
+    InvalidPQ,
     #[error("build crt")]
     BuildCrt,
     #[error("pow mod")]
@@ -220,7 +233,14 @@ pub mod encoding {
             x: &backend::Integer,
             encoder: udigest::encoding::EncodeValue<B>,
         ) {
-            encoder.encode_leaf_value(x.to_bytes_msf())
+            encoder
+                .encode_leaf()
+                .chain(match x.sign() {
+                    backend::Sign::NonNegative => &[1_u8],
+                    backend::Sign::Negative => &[0_u8],
+                })
+                .chain(x.to_bytes_msf())
+                .finish()
         }
     }
 }

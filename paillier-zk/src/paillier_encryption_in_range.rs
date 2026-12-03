@@ -185,7 +185,7 @@ pub mod interactive {
 
     use crate::{
         common::{fail_if, fail_if_ne, InvalidProofReason},
-        BadExponent, Error,
+        BadExponent, Error, ErrorReason,
     };
 
     use crate::common::{IntegerExt, InvalidProof};
@@ -209,7 +209,8 @@ pub mod interactive {
 
         let alpha = Integer::from_rng_half_pm(rng, &two_to_l_plus_e);
         let mu = Integer::from_rng_half_pm(rng, &hat_n_at_two_to_l);
-        let r = Integer::sample_in_mult_group_of(rng, data.key.n());
+        let r =
+            Integer::sample_in_mult_group_of(rng, data.key.n()).map_err(ErrorReason::InvalidN)?;
         let gamma = Integer::from_rng_half_pm(rng, &hat_n_at_two_to_l_plus_e);
 
         let s = aux.combine(pdata.plaintext, &mu)?;

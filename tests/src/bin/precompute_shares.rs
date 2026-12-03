@@ -1,10 +1,9 @@
 use anyhow::{bail, Context, Result};
 use cggmp24::{
-    security_level::{SecurityLevel128, SecurityLevel192},
-    supported_curves::{Secp256k1, Secp256r1, Secp384r1, Stark},
+    suite::{Secp256k1, Secp256r1, Secp384r1, SecurityLevel128, SecurityLevel192, Stark, Suite},
     trusted_dealer,
 };
-use cggmp24_tests::{CurveParams, PregeneratedPrimes};
+use cggmp24_tests::PregeneratedPrimes;
 use generic_ec::Curve;
 use rand::{rngs::OsRng, CryptoRng, RngCore};
 
@@ -58,10 +57,10 @@ fn precompute_shares() -> Result<()> {
     cache.precompute_aux::<SecurityLevel192>(&mut rng, max_n);
 
     eprintln!("precompute shares");
-    precompute_shares_for_curve::<Secp256r1, _>(&mut rng, &mut cache)?;
-    precompute_shares_for_curve::<Secp256k1, _>(&mut rng, &mut cache)?;
-    precompute_shares_for_curve::<Secp384r1, _>(&mut rng, &mut cache)?;
-    precompute_shares_for_curve::<Stark, _>(&mut rng, &mut cache)?;
+    precompute_shares_for_suite::<Secp256r1, _>(&mut rng, &mut cache)?;
+    precompute_shares_for_suite::<Secp256k1, _>(&mut rng, &mut cache)?;
+    precompute_shares_for_suite::<Secp384r1, _>(&mut rng, &mut cache)?;
+    precompute_shares_for_suite::<Stark, _>(&mut rng, &mut cache)?;
 
     let cache_json = serde_json::to_string_pretty(&cache).context("serialize cache")?;
     println!("{cache_json}");
@@ -75,12 +74,12 @@ fn precompute_primes() -> Result<()> {
     Ok(())
 }
 
-fn precompute_shares_for_curve<E, R>(
+fn precompute_shares_for_suite<S, R>(
     rng: &mut R,
     cache: &mut cggmp24_tests::PrecomputedKeyShares,
 ) -> Result<()>
 where
-    E: Curve + CurveParams,
+    S: Suite,
     R: RngCore + CryptoRng,
 {
     for n in [2, 3, 5, 7, 10] {
@@ -89,8 +88,8 @@ where
             .into_iter()
             .filter(|t| t.map(|t| t <= n).unwrap_or(true))
         {
-            eprintln!("t={t:?},n={n},curve={}", E::CURVE_NAME);
-            let shares = trusted_dealer::builder::<E, E::SecurityLevel>(n)
+            eprintln!("t={t:?},n={n},curve={}", S::Curve::CURVE_NAME);
+            let shares = trusted_dealer::builder::<S>(n)
                 .set_threshold(t)
                 .generate_core_shares(rng)
                 .context("generate shares")?;
@@ -106,20 +105,19 @@ fn generate_old_share(out_dir: &std::path::Path) -> Result<()> {
         bail!("`out-dir` is not a dir")
     }
 
-    generate_old_shares_for_curve::<cggmp24::supported_curves::Secp256k1>(out_dir, "secp256k1")?;
-    generate_old_shares_for_curve::<cggmp24::supported_curves::Secp256r1>(out_dir, "secp256r1")?;
-    generate_old_shares_for_curve::<cggmp24::supported_curves::Stark>(out_dir, "stark")
+    generate_old_shares_for_curve::<Secp256k1>(out_dir, "secp256k1")?;
+    generate_old_shares_for_curve::<Secp256r1>(out_dir, "secp256r1")?;
+    generate_old_shares_for_curve::<Stark>(out_dir, "stark")
 }
 
-fn generate_old_shares_for_curve<E: Curve>(out_dir: &std::path::Path, prefix: &str) -> Result<()> {
+fn generate_old_shares_for_curve<S: Suite>(out_dir: &std::path::Path, prefix: &str) -> Result<()> {
     for enable_threshold in [true, false] {
         for enable_hd in [true, false] {
-            let key_shares =
-                cggmp24::trusted_dealer::builder::<E, cggmp24::security_level::SecurityLevel128>(5)
-                    .set_threshold(if enable_threshold { Some(3) } else { None })
-                    .hd_wallet(enable_hd)
-                    .generate_core_shares(&mut OsRng)
-                    .context("generate core shares")?;
+            let key_shares = cggmp24::trusted_dealer::builder::<S>(5)
+                .set_threshold(if enable_threshold { Some(3) } else { None })
+                .hd_wallet(enable_hd)
+                .generate_core_shares(&mut OsRng)
+                .context("generate core shares")?;
             let out_path = out_dir.join(format!(
                 "{prefix}-threshold-{enable_threshold}-hd-{enable_hd}"
             ));

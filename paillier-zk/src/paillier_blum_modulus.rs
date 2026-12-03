@@ -13,8 +13,8 @@
 //! # let mut rng = rand_dev::DevRng::new();
 //!
 //! // 0. Prover P derives two Blum primes and makes a Paillier-Blum modulus
-//! let p = Integer::generate_safe_prime(&mut rng, 256);
-//! let q = Integer::generate_safe_prime(&mut rng, 256);
+//! let p = Integer::generate_safe_prime(&mut rng, 256)?;
+//! let q = Integer::generate_safe_prime(&mut rng, 256)?;
 //! let n = &p * &q;
 //! let crt = paillier_zk::fast_paillier::utils::CrtExp::build_n(&p, &q).ok_or("crt build error")?;
 //!
@@ -22,7 +22,7 @@
 //! use paillier_zk::paillier_blum_modulus as p;
 //!
 //! // Security parameter
-//! const SECURITY: usize = 33;
+//! let security = p::SecurityParams { m: 33 };
 //! // Verifier and prover share the same state
 //! let shared_state = "some shared state";
 //!
@@ -30,7 +30,8 @@
 //! let pdata = p::PrivateData { p: &p, q: &q, crt: &crt };
 //!
 //! let proof =
-//!     p::non_interactive::prove::<{SECURITY}, sha2::Sha256>(
+//!     p::non_interactive::prove::<sha2::Sha256>(
+//!         &security,
 //!         &shared_state,
 //!         data,
 //!         pdata,
@@ -39,7 +40,7 @@
 //!
 //! // 2. P sends `data, commitment, proof` to the verifier V
 //!
-//! # fn send(_: &p::Data, _: &p::NiProof<{SECURITY}>) { }
+//! # fn send(_: &p::Data, _: &p::NiProof) { }
 //! send(&data, &proof);
 //!
 //! // 3. V receives and verifies the proof:
@@ -47,11 +48,11 @@
 //! # let recv = || (data, proof);
 //! let (data, proof) = recv();
 //!
-//! p::non_interactive::verify::<{SECURITY}, sha2::Sha256>(
+//! p::non_interactive::verify::<sha2::Sha256>(
+//!     &security,
 //!     &shared_state,
 //!     data,
 //!     &proof,
-//!     &mut rng,
 //! )?;
 //! # Ok(()) }
 //! ```
@@ -61,6 +62,13 @@ use fast_paillier::backend::Integer;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+
+/// Security parameters for proof
+#[derive(Debug, Clone, udigest::Digestable)]
+pub struct SecurityParams {
+    /// `m` in the paper
+    pub m: usize,
+}
 
 /// Public data that both parties know: the Paillier-Blum modulus
 #[derive(Debug, Clone, Copy, udigest::Digestable)]
@@ -91,8 +99,8 @@ pub struct Commitment {
 ///
 /// Consists of `M` singular challenges
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct Challenge<const M: usize> {
-    pub ys: [Integer; M],
+pub struct Challenge {
+    pub ys: Vec<Integer>,
 }
 
 /// A part of proof. Having enough of those guarantees security
@@ -109,22 +117,17 @@ pub struct ProofPoint {
 /// Consists of M proofs for each challenge
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct Proof<const M: usize> {
-    #[cfg_attr(
-        // A trick to serialize arbitrary size arrays
-        feature = "serde",
-        serde(with = "serde_with::As::<[serde_with::Same; M]>")
-    )]
-    pub points: [ProofPoint; M],
+pub struct Proof {
+    pub points: Vec<ProofPoint>,
 }
 
 /// The non-interactive ZK proof. Computed by [`non_interactive::prove`].
 /// Combines commitment and proof.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct NiProof<const M: usize> {
+pub struct NiProof {
     pub commitment: Commitment,
-    pub proof: Proof<M>,
+    pub proof: Proof,
 }
 
 /// The interactive version of the ZK proof. Should be completed in 3 rounds:
@@ -140,28 +143,37 @@ pub mod interactive {
     };
     use crate::{BadExponent, Error, ErrorReason, InvalidProof, InvalidProofReason};
 
-    use super::{Challenge, Commitment, Data, PrivateData, Proof, ProofPoint};
+    use super::{Challenge, Commitment, Data, PrivateData, Proof, ProofPoint, SecurityParams};
 
     /// Create random commitment
-    pub fn commit<R: RngCore>(Data { n }: Data, rng: &mut R) -> Commitment {
-        Commitment {
-            w: sample_invertible_with_neg_jacobi(n, rng),
-        }
+    ///
+    /// Requires odd `n >= 3`. Returns an error if invalid `n` is provided.
+    pub fn commit<R: RngCore>(Data { n }: Data, rng: &mut R) -> Result<Commitment, Error> {
+        sample_invertible_with_neg_jacobi(n, rng)
+            .map(|w| Commitment { w })
+            .map_err(|e| ErrorReason::InvalidN(e).into())
     }
 
     /// Compute proof for given data and prior protocol values
-    pub fn prove<const M: usize>(
+    pub fn prove(
+        security: &SecurityParams,
         Data { n }: Data,
         PrivateData { p, q, crt }: PrivateData,
         Commitment { ref w }: &Commitment,
-        challenge: &Challenge<M>,
-    ) -> Result<Proof<M>, Error> {
+        challenge: &Challenge,
+    ) -> Result<Proof, Error> {
+        if challenge.ys.len() != security.m {
+            return Err(ErrorReason::ChallengeLen {
+                expected: security.m,
+                actual: challenge.ys.len(),
+            }
+            .into());
+        }
         let blum_sqrt = |x| blum_sqrt(&x, p, q, n);
         let phi = (p - 1) * (q - 1);
         let n_inverse = n.invert_ref(&phi).ok_or(ErrorReason::Invert)?;
         let n_inverse = crt.prepare_exponent(&n_inverse);
 
-        // We do an extra allocation as workaround while `array::try_map` is not stable
         let points = challenge
             .ys
             .iter()
@@ -171,9 +183,7 @@ pub mod interactive {
                 let x = blum_sqrt(blum_sqrt(y_));
                 Ok(ProofPoint { x, a, b, z })
             })
-            .collect::<Result<Vec<_>, ErrorReason>>()?
-            .try_into()
-            .map_err(|_| ErrorReason::Length)?;
+            .collect::<Result<Vec<_>, ErrorReason>>()?;
         Ok(Proof { points })
     }
 
@@ -181,14 +191,28 @@ pub mod interactive {
     /// `1/2^M`
     ///
     /// Rng is used for primality checking of input data
-    pub fn verify<const M: usize, R: RngCore>(
+    pub fn verify(
+        security: &SecurityParams,
         data: Data,
         commitment: &Commitment,
-        challenge: &Challenge<M>,
-        proof: &Proof<M>,
-        rng: &mut R,
+        challenge: &Challenge,
+        proof: &Proof,
     ) -> Result<(), InvalidProof> {
-        if data.n.is_probably_prime(25, rng) != fast_paillier::backend::IsPrime::No {
+        if proof.points.len() != security.m {
+            return Err(InvalidProofReason::ProofLen {
+                expected: security.m,
+                actual: proof.points.len(),
+            }
+            .into());
+        }
+        if challenge.ys.len() != security.m {
+            return Err(InvalidProofReason::ProofLen {
+                expected: security.m,
+                actual: challenge.ys.len(),
+            }
+            .into());
+        }
+        if data.n.is_probably_prime() {
             return Err(InvalidProofReason::ModulusIsPrime.into());
         }
         if data.n.is_even() {
@@ -237,9 +261,16 @@ pub mod interactive {
     /// Generate random challenge
     ///
     /// `data` parameter is used to generate challenge in correct range
-    pub fn challenge<const M: usize, R: RngCore>(Data { n }: Data, rng: &mut R) -> Challenge<M> {
-        let ys = [(); M].map(|()| Integer::sample_in_mult_group_of(rng, n));
-        Challenge { ys }
+    pub fn challenge<R: RngCore>(
+        security: &SecurityParams,
+        Data { n }: Data,
+        rng: &mut R,
+    ) -> Result<Challenge, Error> {
+        let ys = core::iter::repeat_with(|| Integer::sample_in_mult_group_of(rng, n))
+            .take(security.m)
+            .collect::<Result<_, fast_paillier::backend::InvalidInput>>()
+            .map_err(ErrorReason::InvalidN)?;
+        Ok(Challenge { ys })
     }
 }
 
@@ -248,54 +279,58 @@ pub mod interactive {
 pub mod non_interactive {
     use digest::Digest;
 
-    use crate::{Error, InvalidProof};
+    use crate::{Error, InvalidProof, InvalidProofReason};
 
-    use super::{Challenge, Commitment, Data, NiProof, PrivateData};
+    use super::{Challenge, Commitment, Data, NiProof, PrivateData, SecurityParams};
 
     /// Compute proof for the given data, producing random commitment and
     /// deriving determenistic challenge.
     ///
     /// Obtained from the above interactive proof via Fiat-Shamir heuristic.
-    pub fn prove<const M: usize, D: Digest>(
+    pub fn prove<D: Digest>(
+        security: &SecurityParams,
         shared_state: &impl udigest::Digestable,
         data: Data,
         pdata: PrivateData,
         rng: &mut impl rand_core::RngCore,
-    ) -> Result<NiProof<M>, Error> {
-        let commitment = super::interactive::commit(data, rng);
-        let challenge = challenge::<M, D>(shared_state, data, &commitment);
-        let proof = super::interactive::prove(data, pdata, &commitment, &challenge)?;
+    ) -> Result<NiProof, Error> {
+        let commitment = super::interactive::commit(data, rng)?;
+        let challenge = challenge::<D>(security, shared_state, data, &commitment)?;
+        let proof = super::interactive::prove(security, data, pdata, &commitment, &challenge)?;
         Ok(NiProof { commitment, proof })
     }
 
     /// Verify the proof, deriving challenge independently from same data
     ///
     /// Rng is used for primality checking of input data
-    pub fn verify<const M: usize, D: Digest>(
+    pub fn verify<D: Digest>(
+        security: &SecurityParams,
         shared_state: &impl udigest::Digestable,
         data: Data,
-        proof: &NiProof<M>,
-        rng: &mut impl rand_core::RngCore,
+        proof: &NiProof,
     ) -> Result<(), InvalidProof> {
-        let challenge = challenge::<M, D>(shared_state, data, &proof.commitment);
-        super::interactive::verify(data, &proof.commitment, &challenge, &proof.proof, rng)
+        let challenge = challenge::<D>(security, shared_state, data, &proof.commitment)
+            .map_err(|_| InvalidProofReason::InvalidN)?;
+        super::interactive::verify(security, data, &proof.commitment, &challenge, &proof.proof)
     }
 
     /// Deterministically compute challenge based on prior known values in protocol
-    pub fn challenge<const M: usize, D: Digest>(
+    pub fn challenge<D: Digest>(
+        security: &SecurityParams,
         shared_state: &impl udigest::Digestable,
         data: Data,
         commitment: &Commitment,
-    ) -> Challenge<M> {
+    ) -> Result<Challenge, Error> {
         let tag = "paillier_zk.blum_modulus.ni_challenge";
         let seed = udigest::inline_struct!(tag {
+            security,
             shared_state,
             data,
             commitment,
         });
         let mut rng = rand_hash::HashRng::<D, _>::from_seed(seed);
 
-        super::interactive::challenge(data, &mut rng)
+        super::interactive::challenge(security, data, &mut rng)
     }
 }
 
@@ -308,6 +343,7 @@ mod test {
     #[test]
     fn passing() {
         let mut rng = rand_dev::DevRng::new();
+        let security = super::SecurityParams { m: 65 };
         let p = generate_blum_prime(&mut rng, 256);
         let q = generate_blum_prime(&mut rng, 256);
         let n = &p * &q;
@@ -320,8 +356,9 @@ mod test {
         };
         let shared_state = "shared state";
         let proof =
-            super::non_interactive::prove::<65, D>(&shared_state, data, pdata, &mut rng).unwrap();
-        let r = super::non_interactive::verify::<65, D>(&shared_state, data, &proof, &mut rng);
+            super::non_interactive::prove::<D>(&security, &shared_state, data, pdata, &mut rng)
+                .unwrap();
+        let r = super::non_interactive::verify::<D>(&security, &shared_state, data, &proof);
         match r {
             Ok(()) => (),
             Err(e) => panic!("{e:?}"),
@@ -331,10 +368,11 @@ mod test {
     #[test]
     fn failing() {
         let mut rng = rand_dev::DevRng::new();
+        let security = super::SecurityParams { m: 65 };
         let p = generate_blum_prime(&mut rng, 256);
         let q = loop {
             // non blum prime
-            let q = fast_paillier::backend::Integer::generate_prime(&mut rng, 256);
+            let q = fast_paillier::backend::Integer::generate_prime(&mut rng, 256).unwrap();
             if q.mod_u(4) == 1 {
                 break q;
             }
@@ -349,8 +387,9 @@ mod test {
         };
         let shared_state = "shared state";
         let proof =
-            super::non_interactive::prove::<65, D>(&shared_state, data, pdata, &mut rng).unwrap();
-        let r = super::non_interactive::verify::<65, D>(&shared_state, data, &proof, &mut rng);
+            super::non_interactive::prove::<D>(&security, &shared_state, data, pdata, &mut rng)
+                .unwrap();
+        let r = super::non_interactive::verify::<D>(&security, &shared_state, data, &proof);
         if r.is_ok() {
             panic!("proof should not pass");
         }

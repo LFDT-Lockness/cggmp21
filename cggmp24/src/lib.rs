@@ -16,8 +16,8 @@
 //! * Threshold (i.e., t-out-of-n) and non-threshold (i.e., n-out-of-n) key generation
 //! * (3+1)-round general threshold and non-threshold signing
 //! * Auxiliary info generation protocol
-//! * HD-wallets support based on [slip10] standard (compatible with [bip32]) \
-//!   Requires `hd-wallets` feature
+//! * HD-wallets support \
+//!   Requires `hd-wallet` feature
 //!
 //! A self-contained description of the protocols we implemented is available [here][the spec].
 //!
@@ -37,6 +37,21 @@
 //! it possible to opt out thresholdness so original CGGMP24 protocol can be carried out if needed.
 //!
 //! ## Running the protocol
+//!
+//! ### Supported ECDSA schemes
+//! Many variations of ECDSA schemes exist. Our implementation is generic enough to support most of them.
+//! We provide several ciphersuites out-of-box that can be used to craft different flavors of signatures.
+//!
+//! | Ciphersuite | Feature | ECDSA Scheme |
+//! |-------------|---------|--------------|
+//! | [`Secp256k1`](suite::Secp256k1) | `suite-secp256k1` | The one used by Bitcoin, Ethereum and many other blockchains. Supports [bip32] non-hardened HD derivation. |
+//! | [`Secp256r1`](suite::Secp256r1) | `suite-secp256r1` | ECDSA-P256-SHA2-256. Supports [slip10] non-hardened HD derivation. |
+//! | [`Secp384r1`](suite::Secp384r1) | `suite-secp384r1` | ECDSA-P384-SHA2-384 |
+//! | [`Stark`](suite::Stark)         | `suite-stark`     | The one used in Starknet. Supports custom non-hardened HD derivation method. |
+//!
+//! Library is not limited to the schemes above. You can define your own ciphersuite by using
+//! [`define_ciphersuite`] macro that will produce ECDSA signatures compatible with the scheme of
+//! your choice. See [`suite`] module for more details.
 //!
 //! ### Networking
 //! The most essential part of running an interactive protocol is to define how parties can communicate with
@@ -58,7 +73,7 @@
 //! [`MpcParty`]: round_based::MpcParty
 //!
 //! ```rust
-//! # type Msg = cggmp24::signing::msg::Msg<cggmp24::supported_curves::Secp256k1, sha2::Sha256>;
+//! # type Msg = cggmp24::signing::msg::Msg<cggmp24::suite::Secp256k1>;
 //! # let incoming = futures::stream::pending::<Result<round_based::Incoming<Msg>, std::convert::Infallible>>();
 //! # let outgoing = futures::sink::drain::<round_based::Outgoing<Msg>>();
 //! let delivery = (incoming, outgoing);
@@ -77,6 +92,20 @@
 //!   verify that the message comes from the claimed sender.
 //! * All p2p messages must be encrypted \
 //!   Only the designated recipient should be able to read the message
+//!
+//! To avoid Denial-of-Service attacks, the network layer **must** limit incoming messages sizes
+//! to reasonable bounds. "Reasonable bounds" depend on your application, network stack, messages
+//! serialization format, etc. We suggest to run protocol multiple times in your environment, observe
+//! sizes of messages, and choose reasonable limits. Protocol produces messages of more or less the
+//! same size for the same ciphersuite and number of participants in the protocol.
+//!
+//! Note that protocol implementation does already enforce limits on sizes of untrusted inputs that
+//! come from untrusted parties: for instance, if we detect that an integer of Zero-Knowledge proof
+//! is bigger than what honest party could have produced, the message will be rejected early before
+//! engaging in any possibly computationally-exhaustive proof verification. However, this is not
+//! sufficient to rule out DoS attacks from large messages: if malicious party can send TBs of data
+//! without hitting any limit, that would easily overflow available RAM of the honest participant and
+//! cause DoS.
 //!
 //! #### Signer indices
 //! Our library uses indices to uniquely refer to particular signers sharing a key. Each index `i`
@@ -106,8 +135,10 @@
 //! run as follows:
 //!
 //! ```rust,no_run
+//! use cggmp24::suite::SecurityLevel128;
+//!
 //! # async fn doc() -> Result<(), cggmp24::KeyRefreshError> {
-//! # type Msg = cggmp24::key_refresh::msg::Msg<sha2::Sha256, cggmp24::security_level::SecurityLevel128>;
+//! # type Msg = cggmp24::key_refresh::msg::Msg<SecurityLevel128>;
 //! # let incoming = futures::stream::pending::<Result<round_based::Incoming<Msg>, std::convert::Infallible>>();
 //! # let outgoing = futures::sink::drain::<round_based::Outgoing<Msg>>();
 //! # let delivery = (incoming, outgoing);
@@ -115,7 +146,7 @@
 //! #
 //! # use rand_core::OsRng;
 //! // Prime generation can take a while
-//! let pregenerated_primes = cggmp24::PregeneratedPrimes::generate(&mut OsRng);
+//! let pregenerated_primes = cggmp24::PregeneratedPrimes::<SecurityLevel128>::generate(&mut OsRng);
 //!
 //! let eid = cggmp24::ExecutionId::new(b"execution id, unique per protocol execution");
 //! let i = /* signer index, same as at keygen */
@@ -123,7 +154,7 @@
 //! let n = /* number of signers */
 //! # 3;
 //!
-//! let aux_info = cggmp24::aux_info_gen(eid, i, n, pregenerated_primes)
+//! let aux_info = cggmp24::aux_info_gen::<SecurityLevel128>(eid, i, n, pregenerated_primes)
 //!     .start(&mut OsRng, party)
 //!     .await?;
 //! # Ok(()) }
@@ -131,6 +162,14 @@
 //!
 //! The auxiliary-data generation protocol is computationally heavy as it requires the generation
 //! of safe primes and involves several zero-knowledge (ZK) proofs.
+//!
+//! The protocol takes target security level as generic parameter (in this
+//! example, [`SecurityLevel128`](suite::SecurityLevel128)). It needs to match
+//! [`Suite::SecurityLevel`](suite::KeygenSuite::SecurityLevel) of the ciphersuite that will
+//! be used afterwards. For instance, 128-bits security level will work with [`suite::Secp256k1`]
+//! and [`suite::Stark`]. However, [`suite::Secp384r1`] requires
+//! [`SecurityLevel192`](suite::SecurityLevel192). Note that inappropriate security level cannot be
+//! provided to the wrong ciphersuite: the program will not compile.
 //!
 //! #### On reusability of the auxiliary data
 //! The CGGMP24 paper assumes that new auxiliary data is generated for each secret key that is shared.
@@ -140,19 +179,20 @@
 //! ### Distributed Key Generation (DKG)
 //! The DKG protocol involves all signers who will co-share a key. All signers need to agree on
 //! some basic parameters including the participants' indices, the execution ID, and the
-//! threshold value (i.e., t). The protocol can be executed as
+//! threshold value `t`. The protocol can be executed as:
 //!
 //! ```rust,no_run
+//! use cggmp24::suite::Secp256k1;
+//!
 //! # async fn doc() -> Result<(), cggmp24::KeygenError> {
-//! # type Msg = cggmp24::keygen::msg::threshold::Msg<cggmp24::supported_curves::Secp256k1, cggmp24::security_level::SecurityLevel128, sha2::Sha256>;
+//! # type Msg = cggmp24::keygen::msg::threshold::Msg<Secp256k1>;
 //! # let incoming = futures::stream::pending::<Result<round_based::Incoming<Msg>, std::convert::Infallible>>();
 //! # let outgoing = futures::sink::drain::<round_based::Outgoing<Msg>>();
 //! # let delivery = (incoming, outgoing);
 //! # let party = round_based::MpcParty::connected(delivery);
 //! #
-//! use cggmp24::supported_curves::Secp256k1;
 //! # use rand_core::OsRng;
-//!
+//! #
 //! let eid = cggmp24::ExecutionId::new(b"execution id, unique per protocol execution");
 //! let i = /* signer index (0 <= i < n) */
 //! # 0;
@@ -169,14 +209,21 @@
 //! ```
 //!
 //! The above produces an [`IncompleteKeyShare`]. An incomplete key share can be saved on disk by serializing using
-//! [`serde` crate][serde]. Treat this material appropriately as it contains sensitive information.
+//! [`serde` crate][serde], or manually, as all its fields are public. Treat this material appropriately as it
+//! contains sensitive information.
 //!
 //! Assuming auxiliary-data generation has already been done (see above), you can "complete" the
 //! key share using:
 //!
 //! ```rust,no_run
-//! # let (incomplete_key_share, aux_info): (cggmp24::IncompleteKeyShare<cggmp24::supported_curves::Secp256k1>, cggmp24::key_share::AuxInfo) = unimplemented!();
-//! let key_share = cggmp24::KeyShare::from_parts((incomplete_key_share, aux_info))?;
+//! use cggmp24::suite::Secp256k1;
+//! #
+//! # let (incomplete_key_share, aux_info)
+//! #     : ( cggmp24::IncompleteKeyShare<<cggmp24::suite::Secp256k1 as cggmp24::suite::KeygenSuite>::Curve>
+//! #       , cggmp24::key_share::AuxInfo<cggmp24::suite::SecurityLevel128>
+//! #       )
+//! #     = unimplemented!();
+//! let key_share = cggmp24::KeyShare::<Secp256k1>::from_parts((incomplete_key_share, aux_info))?;
 //! # Ok::<_, cggmp24::key_share::InvalidKeyShare>(())
 //! ```
 //!
@@ -189,7 +236,7 @@
 //! In the example below, we do a full signing:
 //! ```rust,no_run
 //! # async fn doc() -> Result<(), cggmp24::SigningError> {
-//! # type Msg = cggmp24::signing::msg::Msg<cggmp24::supported_curves::Secp256k1, sha2::Sha256>;
+//! # type Msg = cggmp24::signing::msg::Msg<cggmp24::suite::Secp256k1>;
 //! # let incoming = futures::stream::pending::<Result<round_based::Incoming<Msg>, std::convert::Infallible>>();
 //! # let outgoing = futures::sink::drain::<round_based::Outgoing<Msg>>();
 //! # let delivery = (incoming, outgoing);
@@ -206,9 +253,9 @@
 //!     /* parties_indexes_at_keygen[i] is the index the i-th party had at keygen */
 //! # [0, 1, 2];
 //! let key_share = /* completed key share */
-//! # {let s: cggmp24::KeyShare<cggmp24::supported_curves::Secp256k1> = unimplemented!(); s};
+//! # {let s: cggmp24::KeyShare<cggmp24::suite::Secp256k1> = unimplemented!(); s};
 //!
-//! let data_to_sign = cggmp24::DataToSign::digest::<Sha256>(b"data to be signed");
+//! let data_to_sign = cggmp24::DataToSign::digest(b"data to be signed");
 //!
 //! let signature = cggmp24::signing(eid, i, &parties_indexes_at_keygen, &key_share)
 //!     .sign(&mut OsRng, party, &data_to_sign)
@@ -236,12 +283,12 @@
 //! [`signing::SigningBuilder::generate_presignature_sync`].
 //!
 //! ## HD wallets support
-//! Library supports non-hardened deterministic key derivation based on [slip10] standard (compatible
-//! with [bip32]). It allows signers to generate a master key once, and then use it to instantaneously
-//! derive as many child keys as needed. Child key derivation takes place within signing protocol
-//! practically at no cost.
+//! Library supports non-hardened deterministic key derivation depending on the ciphersuite:
+//! [bip32] for [suite::Secp256k1], [slip10] for [suite::Secp256r1], etc. It allows signers to
+//! generate a master key once, and then use it to instantaneously derive as many child keys as
+//! needed. Child key derivation takes place within signing protocol practically at no cost.
 //!
-//! In order to use HD wallets, `hd-wallets` feature must be enabled. Then, a master key needs to be
+//! In order to use HD wallets, `hd-wallet` feature must be enabled. Then, a master key needs to be
 //! generated by running a regular key generation protocol with [`hd_wallet`](keygen::GenericKeygenBuilder::hd_wallet)
 //! set to `true`.
 //!
@@ -336,17 +383,14 @@ pub use {
 #[doc(inline)]
 pub use cggmp24_keygen::{keygen, progress, ExecutionId};
 
-use generic_ec::{coords::HasAffineX, Curve, Point};
 use round_based::PartyIndex;
-use security_level::SecurityLevel;
 use signing::SigningBuilder;
 
 mod errors;
 pub mod key_refresh;
 pub mod key_share;
-pub mod security_level;
 pub mod signing;
-pub mod supported_curves;
+pub mod suite;
 mod utils;
 mod zk;
 
@@ -357,12 +401,6 @@ mod _unused_deps {
 
 #[cfg(feature = "spof")]
 pub mod trusted_dealer;
-
-/// Defines default choice for digest and security level used across the crate
-mod default_choice {
-    pub type Digest = sha2::Sha256;
-    pub type SecurityLevel = crate::security_level::SecurityLevel128;
-}
 
 /// Threshold and non-threshold CGGMP24 DKG
 pub mod keygen {
@@ -383,6 +421,7 @@ pub use self::{
     signing::{
         DataToSign, PartialSignature, PrehashedDataToSign, Presignature, Signature, SigningError,
     },
+    suite::Suite,
 };
 
 /// Protocol for finalizing the keygen by generating aux info.
@@ -405,64 +444,63 @@ pub fn aux_info_gen<L>(
     pregenerated: key_refresh::PregeneratedPrimes<L>,
 ) -> key_refresh::AuxInfoBuilder<L>
 where
-    L: SecurityLevel,
+    L: suite::SecurityLevel,
 {
     key_refresh::AuxInfoBuilder::new_aux_gen(eid, i, n, pregenerated)
 }
 
 /// Protocol for generating a signature or presignature
-pub fn signing<'r, E, L>(
+pub fn signing<'r, S: Suite>(
     eid: ExecutionId<'r>,
     i: PartyIndex,
     parties_indexes_at_keygen: &'r [PartyIndex],
-    key_share: &'r KeyShare<E, L>,
-) -> SigningBuilder<'r, E, L>
-where
-    E: Curve,
-    Point<E>: HasAffineX<E>,
-    L: SecurityLevel,
-{
+    key_share: &'r KeyShare<S>,
+) -> SigningBuilder<'r, S> {
     SigningBuilder::new(eid, i, parties_indexes_at_keygen, key_share)
 }
 
 #[cfg(test)]
 mod tests {
-    use digest::Digest;
     use generic_ec::Curve;
     use serde::{de::DeserializeOwned, Serialize};
 
-    use crate::security_level::SecurityLevel;
+    use crate::suite::{SecurityLevel, Suite};
 
     macro_rules! ensure_certain_types_impl_serde {
-        ($($type:ty),+,) => {
+        ($(
+            $(#[$($attr:meta)+])?
+            $type:ty
+        ),+,) => {
             fn impls_serde<T: Serialize + DeserializeOwned>() {}
 
             #[allow(dead_code)]
-            fn ensure_types_impl_serde<E: Curve, L: SecurityLevel, D: Digest>() {$(
+            fn ensure_types_impl_serde<S: Suite, E: Curve, L: SecurityLevel>() {$(
+                $(#[$($attr)+])?
                 impls_serde::<$type>();
             )+}
         }
     }
 
     ensure_certain_types_impl_serde! {
-        crate::key_share::KeyShare<E, L>,
+        crate::key_share::KeyShare<S>,
         crate::key_share::IncompleteKeyShare<E>,
         crate::key_share::AuxInfo<L>,
 
-        crate::key_share::DirtyKeyShare<E, L>,
+        crate::key_share::DirtyKeyShare<S>,
         crate::key_share::DirtyIncompleteKeyShare<E>,
         crate::key_share::DirtyAuxInfo<L>,
 
-        crate::keygen::msg::non_threshold::Msg<E, L, D>,
-        crate::keygen::msg::threshold::Msg<E, L, D>,
+        crate::keygen::msg::non_threshold::Msg<S>,
+        crate::keygen::msg::threshold::Msg<S>,
 
-        crate::key_refresh::msg::Msg<D, L>,
+        crate::key_refresh::msg::Msg<L>,
 
-        crate::signing::msg::Msg<E, D>,
-        crate::signing::Presignature<E>,
+        crate::signing::msg::Msg<S>,
+        #[cfg(feature = "insecure-possible-presignature-reuse")]
+        crate::signing::PresignatureOnWire<E>,
         crate::signing::PresignaturePublicData<E>,
         crate::signing::PresignatureCommitment<E>,
-        crate::signing::PartialSignature<E>,
-        crate::signing::Signature<E>,
+        crate::signing::PartialSignature<S>,
+        crate::signing::Signature<S>,
     }
 }

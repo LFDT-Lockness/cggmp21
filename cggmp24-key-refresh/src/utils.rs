@@ -3,7 +3,6 @@ use alloc::vec::Vec;
 use round_based::rounds_router::simple_store::RoundMsgs;
 use round_based::{MsgId, PartyIndex};
 
-#[path = "../../hex_or_bin/hex_or_bin.rs"]
 mod hex_or_bin;
 pub use hex_or_bin::HexOrBin;
 

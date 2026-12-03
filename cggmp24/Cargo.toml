@@ -1,6 +1,6 @@
 [package]
 name = "cggmp24"
-version = "0.7.0-alpha.4"
+version = "0.7.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "TSS ECDSA implementation based on CGGMP24 paper"
@@ -48,14 +48,12 @@ generic-tests = { workspace = true }
 [features]
 default = ["std", "backend-num-bigint"]
 
-all-curves = ["curve-secp256k1", "curve-secp256r1", "curve-secp384r1", "curve-stark"]
-curve-secp256k1 = ["generic-ec/curve-secp256k1", "hd-wallet?/curve-secp256k1"]
-curve-secp256r1 = ["generic-ec/curve-secp256r1", "hd-wallet?/curve-secp256r1"]
-curve-secp384r1 = ["generic-ec/curve-secp384r1"]
-curve-stark = ["generic-ec/curve-stark", "hd-wallet?/curve-stark"]
+all-suites = ["suite-secp256k1", "suite-secp256r1", "suite-secp384r1", "suite-stark"]
+suite-secp256k1 = ["cggmp24-keygen/suite-secp256k1", "generic-ec/curve-secp256k1", "hd-wallet?/curve-secp256k1"]
+suite-secp256r1 = ["cggmp24-keygen/suite-secp256r1", "generic-ec/curve-secp256r1", "hd-wallet?/curve-secp256r1"]
+suite-secp384r1 = ["cggmp24-keygen/suite-secp384r1", "generic-ec/curve-secp384r1"]
+suite-stark = ["cggmp24-keygen/suite-stark", "generic-ec/curve-stark", "hd-wallet?/curve-stark"]
 hd-wallet = ["dep:hd-wallet", "cggmp24-keygen/hd-wallet"]
-hd-slip10 = ["hd-wallet/slip10"]
-hd-stark = ["hd-wallet/stark"]
 spof = ["key-share/spof"]
 
 std = ["paillier-zk/std"]
@@ -67,6 +65,10 @@ backend-num-bigint = ["paillier-zk/backend-num-bigint"]
 # Exposes insecure API which may lead to security vulnerabilities when used inappropriately. Only
 # for advanced users. Be sure you fully understand the implications if you enable this feature.
 insecure-assume-preimage-known = []
+
+# Exposes insecure API which does not prevent presignature reuse. Using the same presignature to sign 
+# two different messages leaks the private key.
+insecure-possible-presignature-reuse = []
 
 state-machine = ["cggmp24-keygen/state-machine"]
 

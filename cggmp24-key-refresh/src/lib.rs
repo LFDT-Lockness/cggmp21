@@ -32,7 +32,7 @@ pub mod progress {
 /// Security level parameters
 pub mod security_level {
     #[doc(inline)]
-    pub use cggmp24_keygen::security_level::{
+    pub use cggmp24_keygen::suite::{
         define_security_level, SecurityLevel, SecurityLevel128, SecurityLevel192,
     };
 }

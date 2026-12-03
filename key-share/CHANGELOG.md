@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.1
+* `reconstruct_secret_key` validates that the reconstructed secret key matches the public key,
+  and returns an error otherwise
+* Constructing a core key share from parts `(i, key_info, x)` validates consistency of `key_info`,
+  same as `Validate::is_valid` does
+
 ## v0.7.0
 * Update `generic-ec` dep to `v0.5` [#173]
 

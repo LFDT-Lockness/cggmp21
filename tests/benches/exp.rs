@@ -1,6 +1,6 @@
 use cggmp24::{
     backend,
-    security_level::{SecurityLevel, SecurityLevel128},
+    suite::{SecurityLevel, SecurityLevel128},
 };
 use generic_ec::{curves::Secp256k1 as E, Point, Scalar};
 
@@ -35,8 +35,8 @@ fn criterion_benchmark(c: &mut criterion::Criterion) {
         c.bench_function(&format!("x^e mod N, |e| = {bits}"), |b| {
             b.iter_batched(
                 || {
-                    let base = backend::Integer::random_below_ref(&n, &mut rng).into();
-                    let exp = backend::Integer::random_bits(bits, &mut rng).into();
+                    let base = backend::Integer::random_below_ref(&n, &mut rng).unwrap();
+                    let exp = backend::Integer::random_bits(bits, &mut rng);
                     (base, exp)
                 },
                 |(base, exp): (backend::Integer, backend::Integer)| base.pow_mod(&exp, &n).unwrap(),
@@ -57,8 +57,8 @@ fn criterion_benchmark(c: &mut criterion::Criterion) {
         c.bench_function(&format!("x^e mod N^2, |e| = {bits}"), |b| {
             b.iter_batched(
                 || {
-                    let x = backend::Integer::random_below_ref(&nn, &mut rng).into();
-                    let e = backend::Integer::random_bits(bits, &mut rng).into();
+                    let x = backend::Integer::random_below_ref(&nn, &mut rng).unwrap();
+                    let e = backend::Integer::random_bits(bits, &mut rng);
                     (x, e)
                 },
                 |(x, e): (backend::Integer, backend::Integer)| x.pow_mod(&e, &nn).unwrap(),

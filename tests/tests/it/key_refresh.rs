@@ -1,8 +1,8 @@
-use generic_ec::Point;
 use rand::Rng;
 
+use cggmp24::{ExecutionId, Suite};
+
 use crate::keygen::validate_keygen_output;
-use cggmp24::ExecutionId;
 
 cggmp24_tests::test_suite! {
     test: key_refresh_works,
@@ -13,11 +13,7 @@ cggmp24_tests::test_suite! {
         n5_reliable: (5, true),
     }
 }
-fn key_refresh_works<E>(n: u16, reliable_broadcast: bool)
-where
-    E: generic_ec::Curve + cggmp24_tests::CurveParams,
-    Point<E>: generic_ec::coords::HasAffineX<E>,
-{
+fn key_refresh_works<S: Suite>(n: u16, reliable_broadcast: bool) {
     let mut rng = rand_dev::DevRng::new();
 
     // Keygen (non-threshold n-of-n)
@@ -28,13 +24,9 @@ where
         let party = cggmp24_tests::buffer_outgoing(party);
         let mut party_rng = rng.fork();
         async move {
-            let keygen = cggmp24::keygen::<E>(eid, i, n)
-                .set_security_level::<E::SecurityLevel>()
-                .set_digest::<E::Digest>()
-                .enforce_reliable_broadcast(reliable_broadcast);
+            let keygen =
+                cggmp24::keygen::<S>(eid, i, n).enforce_reliable_broadcast(reliable_broadcast);
 
-            // Keygen turns HD on unless told otherwise. These suites are the
-            // non-HD case, same as `keygen_works` with `HdDisabled`.
             #[cfg(feature = "hd-wallet")]
             let keygen = keygen.hd_wallet(false);
 
@@ -60,11 +52,11 @@ where
         let share = &incomplete_shares[usize::from(i)];
         async move {
             cggmp24_key_refresh::non_threshold::run_key_refresh::<
-                E,
+                S::Curve,
                 _,
                 _,
-                E::SecurityLevel,
-                E::Digest,
+                S::SecurityLevel,
+                S::Digest,
             >(&mut party_rng, party, eid, share, None, reliable_broadcast)
             .await
         }
@@ -74,7 +66,7 @@ where
     .into_vec();
 
     let shares: Vec<_> = refreshed.into_iter().map(|o| o.share).collect();
-    validate_keygen_output::<E, cggmp24_tests::HdDisabled>(&mut rng, &shares);
+    validate_keygen_output(&mut rng, &shares, false);
 
     for (i, share) in shares.iter().enumerate() {
         assert_eq!(share.shared_public_key, original_pk);

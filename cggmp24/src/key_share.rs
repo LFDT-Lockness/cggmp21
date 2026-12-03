@@ -9,7 +9,7 @@ use paillier_zk::paillier_encryption_in_range as π_enc;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::security_level::SecurityLevel;
+use crate::suite::{SecurityLevel, Suite};
 
 #[doc(inline)]
 pub use cggmp24_keygen::key_share::{
@@ -24,15 +24,15 @@ pub use cggmp24_keygen::key_share::{
 ///
 #[doc = include_str!("../docs/validated_key_share_note.md")]
 #[doc = include_str!("../docs/validated_key_share_disclaimer.md")]
-pub type KeyShare<E, L = crate::default_choice::SecurityLevel> = Valid<DirtyKeyShare<E, L>>;
+pub type KeyShare<S> = Valid<DirtyKeyShare<S>>;
 
 /// Auxiliary information
-pub type AuxInfo<L = crate::default_choice::SecurityLevel> = Valid<DirtyAuxInfo<L>>;
+pub type AuxInfo<L> = Valid<DirtyAuxInfo<L>>;
 
 /// Dirty aux info
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct DirtyAuxInfo<L: SecurityLevel = crate::default_choice::SecurityLevel> {
+pub struct DirtyAuxInfo<L: SecurityLevel> {
     /// Secret prime $p$
     pub p: Integer,
     /// Secret prime $q$
@@ -56,11 +56,11 @@ pub struct DirtyAuxInfo<L: SecurityLevel = crate::default_choice::SecurityLevel>
 #[doc = include_str!("../docs/key_share.md")]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct DirtyKeyShare<E: Curve, L: SecurityLevel = crate::default_choice::SecurityLevel> {
+pub struct DirtyKeyShare<S: Suite> {
     /// Core key share
-    pub core: DirtyIncompleteKeyShare<E>,
+    pub core: DirtyIncompleteKeyShare<S::Curve>,
     /// Auxiliary info
-    pub aux: DirtyAuxInfo<L>,
+    pub aux: DirtyAuxInfo<S::SecurityLevel>,
 }
 
 /// Party pedersen parameters
@@ -92,37 +92,44 @@ impl<L: SecurityLevel> Validate for DirtyAuxInfo<L> {
     type Error = InvalidKeyShare;
 
     fn is_valid(&self) -> Result<(), InvalidKeyShare> {
-        if self
-            .pedersen_params
-            .iter()
-            .any(|p| !p.s.gcd_ref(&p.hat_N).is_one() || !p.t.gcd_ref(&p.hat_N).is_one())
-        {
-            return Err(InvalidKeyShareReason::StGcdN.into());
+        if self.pedersen_params.iter().any(|p| {
+            let hat_N_minus_one = &p.hat_N - 1;
+            !p.s.in_mult_group_of(&p.hat_N)
+                || !p.t.in_mult_group_of(&p.hat_N)
+                // s,t != ±1 mod hat_N
+                || p.s.is_one()
+                || p.t.is_one()
+                || p.s == hat_N_minus_one
+                || p.t == hat_N_minus_one
+        }) {
+            return Err(InvalidKeyShareReason::InvalidStn.into());
         }
 
         if [&self.p, &self.q]
             .iter()
-            .any(|prime| !crate::security_level::validate_secret_paillier_prime_size::<L>(prime))
+            .any(|prime| !crate::suite::validate_secret_paillier_prime_size::<L>(prime))
         {
-            return Err(InvalidKeyShareReason::PaillierSkTooSmall.into());
+            return Err(InvalidKeyShareReason::PaillierSkSize.into());
         }
 
         if let Some(N) = self
             .N
             .iter()
-            .find(|N| !crate::security_level::validate_public_paillier_key_size::<L>(N))
+            .find(|N| !crate::suite::validate_public_paillier_in_range::<L>(N))
         {
-            return Err(InvalidKeyShareReason::PaillierPkTooSmall {
+            return Err(InvalidKeyShareReason::PaillierPkSize {
                 required: L::RSA_PUBKEY_BITLEN,
                 actual: N.significant_bits(),
             }
             .into());
         }
 
-        if let Some(params) = self.pedersen_params.iter().find(|params| {
-            !crate::security_level::validate_public_paillier_key_size::<L>(&params.hat_N)
-        }) {
-            return Err(InvalidKeyShareReason::PedersenModuleTooSmall {
+        if let Some(params) = self
+            .pedersen_params
+            .iter()
+            .find(|params| !crate::suite::validate_public_paillier_in_range::<L>(&params.hat_N))
+        {
+            return Err(InvalidKeyShareReason::PedersenModuleSize {
                 required: L::RSA_PUBKEY_BITLEN,
                 actual: params.hat_N.significant_bits(),
             }
@@ -142,7 +149,7 @@ impl<L: SecurityLevel> DirtyAuxInfo<L> {
     /// Returns error if building a multiexp table failed. In this case, the key share stays unmodified.
     /// On success, multiexp tables are saved into the key share (old tables, if present, are overwritten).
     pub fn precompute_multiexp_tables(&mut self) -> Result<(), InvalidKeyShare> {
-        let (x_bits, y_bits) = crate::security_level::max_exponents_size::<L>();
+        let (x_bits, y_bits) = crate::suite::max_exponents_size::<L>();
         let tables = self
             .pedersen_params
             .iter()
@@ -203,7 +210,7 @@ impl PedersenParams {
     /// Note that provided security level must match the actual security level being used in the
     /// protocol. Otherwise, optimization won't work, and it actually will make the protocol slower.
     pub fn precompute_multiexp_table<L: SecurityLevel>(&mut self) -> Result<(), InvalidKeyShare> {
-        let (x_bits, y_bits) = crate::security_level::max_exponents_size::<L>();
+        let (x_bits, y_bits) = crate::suite::max_exponents_size::<L>();
         let multiexp = paillier_zk::multiexp::MultiexpTable::build(
             &self.s,
             &self.t,
@@ -241,7 +248,7 @@ impl PedersenParams {
     }
 }
 
-impl<E: Curve, L: SecurityLevel> Validate for DirtyKeyShare<E, L> {
+impl<S: Suite> Validate for DirtyKeyShare<S> {
     type Error = InvalidKeyShare;
 
     fn is_valid(&self) -> Result<(), InvalidKeyShare> {
@@ -251,16 +258,16 @@ impl<E: Curve, L: SecurityLevel> Validate for DirtyKeyShare<E, L> {
     }
 }
 
-impl<E: Curve, L: SecurityLevel> ValidateFromParts<(IncompleteKeyShare<E>, AuxInfo<L>)>
-    for DirtyKeyShare<E, L>
+impl<S: Suite> ValidateFromParts<(IncompleteKeyShare<S::Curve>, AuxInfo<S::SecurityLevel>)>
+    for DirtyKeyShare<S>
 {
     fn validate_parts(
-        (core, aux): &(IncompleteKeyShare<E>, AuxInfo<L>),
+        (core, aux): &(IncompleteKeyShare<S::Curve>, AuxInfo<S::SecurityLevel>),
     ) -> Result<(), Self::Error> {
         Self::validate_consistency(core, aux)
     }
 
-    fn from_parts((core, aux): (IncompleteKeyShare<E>, AuxInfo<L>)) -> Self {
+    fn from_parts((core, aux): (IncompleteKeyShare<S::Curve>, AuxInfo<S::SecurityLevel>)) -> Self {
         Self {
             core: core.into_inner(),
             aux: aux.into_inner(),
@@ -268,11 +275,11 @@ impl<E: Curve, L: SecurityLevel> ValidateFromParts<(IncompleteKeyShare<E>, AuxIn
     }
 }
 
-impl<E: Curve, L: SecurityLevel> DirtyKeyShare<E, L> {
+impl<S: Suite> DirtyKeyShare<S> {
     /// Perform consistency check between core and aux
     fn validate_consistency(
-        core: &DirtyIncompleteKeyShare<E>,
-        aux: &DirtyAuxInfo<L>,
+        core: &DirtyIncompleteKeyShare<S::Curve>,
+        aux: &DirtyAuxInfo<S::SecurityLevel>,
     ) -> Result<(), InvalidKeyShare> {
         if core.public_shares.len() != aux.pedersen_params.len() {
             return Err(InvalidKeyShareReason::AuxLen.into());
@@ -290,7 +297,7 @@ impl<E: Curve, L: SecurityLevel> DirtyKeyShare<E, L> {
     }
 }
 
-impl<E: Curve> DirtyKeyShare<E> {
+impl<S: Suite> DirtyKeyShare<S> {
     /// Precomputes CRT parameters
     ///
     /// Enables optimization of modular exponentiation in Zero-Knowledge proofs validation. Precomputation
@@ -307,19 +314,19 @@ impl<E: Curve> DirtyKeyShare<E> {
     }
 }
 
-impl<E: Curve, L: SecurityLevel> AsRef<DirtyIncompleteKeyShare<E>> for DirtyKeyShare<E, L> {
-    fn as_ref(&self) -> &DirtyIncompleteKeyShare<E> {
+impl<S: Suite> AsRef<DirtyIncompleteKeyShare<S::Curve>> for DirtyKeyShare<S> {
+    fn as_ref(&self) -> &DirtyIncompleteKeyShare<S::Curve> {
         &self.core
     }
 }
-impl<E: Curve, L: SecurityLevel> AsRef<DirtyAuxInfo<L>> for DirtyKeyShare<E, L> {
-    fn as_ref(&self) -> &DirtyAuxInfo<L> {
+impl<S: Suite> AsRef<DirtyAuxInfo<S::SecurityLevel>> for DirtyKeyShare<S> {
+    fn as_ref(&self) -> &DirtyAuxInfo<S::SecurityLevel> {
         &self.aux
     }
 }
 
-impl<E: Curve, L: SecurityLevel> ops::Deref for DirtyKeyShare<E, L> {
-    type Target = DirtyIncompleteKeyShare<E>;
+impl<S: Suite> ops::Deref for DirtyKeyShare<S> {
+    type Target = DirtyIncompleteKeyShare<S::Curve>;
 
     fn deref(&self) -> &Self::Target {
         &self.core
@@ -402,14 +409,30 @@ enum InvalidKeyShareReason {
     AuxLen,
     #[error("N_i != p q")]
     PrimesMul,
-    #[error("gcd(s_j, N_j) != 1 or gcd(t_j, N_j) != 1")]
-    StGcdN,
-    #[error("paillier secret key doesn't match security level (primes are too small)")]
-    PaillierSkTooSmall,
-    #[error("paillier public key of one of the signers doesn't match security level: required bit length = {required}, actual = {actual}")]
-    PaillierPkTooSmall { required: u32, actual: u64 },
-    #[error("pedersen module of one of the signers doesn't match security level: required bit length = {required}, actual = {actual}")]
-    PedersenModuleTooSmall { required: u32, actual: u64 },
+    #[error(
+        "s,t,hat_N are invalid: it must hold that s,t are in mult group of hat_N, and \
+        s,t != ±1 mod hat_N"
+    )]
+    InvalidStn,
+    #[error(
+        "paillier secret key size doesn't match security level (primes are too small, too large, \
+        negative or even)"
+    )]
+    PaillierSkSize,
+    #[error(
+        "paillier public key of one of the signers doesn't match security level: it must be \
+        positive odd number with bitlen from {min_size} to {max_size}, actual size is {actual}",
+        min_size = required,
+        max_size = required + 1,
+    )]
+    PaillierPkSize { required: u32, actual: u64 },
+    #[error(
+        "pedersen module of one of the signers doesn't match security level: it must be \
+        positive odd number with bitlen from {min_size} to {max_size}, actual size is {actual}",
+        min_size = required,
+        max_size = required + 1,
+    )]
+    PedersenModuleSize { required: u32, actual: u64 },
     #[error("couldn't build a multiexp table")]
     BuildMultiexpTable,
     #[error("provided index `i` does not correspond to an index of the signer at key generation")]

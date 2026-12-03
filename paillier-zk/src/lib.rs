@@ -51,8 +51,10 @@ enum ErrorReason {
     Invert,
     #[error("paillier error")]
     Paillier(#[source] fast_paillier::Error),
-    #[error("bug: vec has unexpected length")]
-    Length,
+    #[error("provided `n` is invalid: {0}")]
+    InvalidN(backend::InvalidInput),
+    #[error("invalid challenge length: expected {expected}, got {actual}")]
+    ChallengeLen { expected: usize, actual: usize },
 }
 
 impl From<BadExponent> for Error {
