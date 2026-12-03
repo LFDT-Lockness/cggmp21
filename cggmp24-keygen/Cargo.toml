@@ -50,6 +50,7 @@ suite-secp256k1 = ["generic-ec/curve-secp256k1", "sha2", "hd-wallet?/curve-secp2
 suite-secp256r1 = ["generic-ec/curve-secp256r1", "sha2", "hd-wallet?/curve-secp256r1"]
 suite-secp384r1 = ["generic-ec/curve-secp384r1", "sha2"]
 suite-stark = ["generic-ec/curve-stark", "sha2", "hd-wallet?/curve-stark"]
+suite-ed25519 = ["generic-ec/curve-ed25519", "sha2", "hd-wallet?/curve-ed25519"]
 
 [package.metadata.docs.rs]
 all-features = true

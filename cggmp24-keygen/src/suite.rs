@@ -137,6 +137,21 @@ define_ciphersuite!(Stark {
     hd: hd_wallet::Stark,
 });
 
+/// Ciphersuite for [`generic_ec::curves::Ed25519`] curve
+///
+/// This ciphersuite can only be used to distributedly generate keys on edwards curve, but
+/// it cannot be used to run CGGMP24 signing protocol to produce ECDSA signatures.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Default)]
+#[cfg(feature = "suite-ed25519")]
+pub struct Ed25519;
+#[cfg(feature = "suite-ed25519")]
+define_ciphersuite!(Ed25519 {
+    curve: generic_ec::curves::Ed25519,
+    digest: sha2::Sha256,
+    security_level: SecurityLevel128,
+    hd: hd_wallet::Edwards,
+});
+
 /// Security level of the DKG protocol
 ///
 /// You should not implement this trait manually. Use [define_security_level] macro instead.

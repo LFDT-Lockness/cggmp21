@@ -56,6 +56,23 @@ impl<S: Suite> DataToSign<S> {
         DataToSign(Scalar::from_be_bytes_mod_order(hash.finalize()))
     }
 
+    /// Construct a `DataToSign` with a different digest algorithm from what is specified in the
+    /// [`Suite`]
+    ///
+    /// [`Suite::Digest`](crate::suite::KeygenSuite::Digest) is the hashing algorithm that is used
+    /// during CGGMP24 signing protocol. Normally, you would want to use the same algorithm to hash
+    /// a message to sign, to avoid introducing extra cryptographic primitives. However, if you
+    /// absolutely have to, this method can be used to use a different hash function.
+    ///
+    /// `D` must be a cryptographically secure hash function that has the same output size as
+    /// [`Suite::Digest`](crate::suite::KeygenSuite::Digest).
+    pub fn from_different_digest<D>(hash: D) -> Self
+    where
+        D: Digest<OutputSize = <S::Digest as digest::OutputSizeUser>::OutputSize>,
+    {
+        DataToSign(Scalar::from_be_bytes_mod_order(hash.finalize()))
+    }
+
     /// Returns a scalar that represents a data to be signed
     pub fn to_scalar(self) -> Scalar<S::Curve> {
         self.0

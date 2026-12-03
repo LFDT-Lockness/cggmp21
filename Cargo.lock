@@ -394,6 +394,7 @@ dependencies = [
  "bpaf",
  "cggmp24",
  "cggmp24-key-refresh",
+ "cggmp24-keygen",
  "ciborium",
  "criterion",
  "digest 0.10.7",

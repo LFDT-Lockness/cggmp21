@@ -43,6 +43,7 @@ p384 = { version = "0.14", features = ["ecdsa"] }
 thiserror.workspace = true
 
 [dev-dependencies]
+cggmp24-keygen = { workspace = true, features = ["suite-ed25519"] }
 cggmp24-key-refresh = { workspace = true }
 
 starknet-accounts = { version = "0.5" }
