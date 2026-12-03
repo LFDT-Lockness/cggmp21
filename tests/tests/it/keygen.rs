@@ -4,24 +4,44 @@ use generic_ec::Point;
 use rand::{seq::SliceRandom, Rng};
 use rand_dev::DevRng;
 
-use cggmp24::{key_share::reconstruct_secret_key, ExecutionId, Suite};
+use cggmp24::{key_share::reconstruct_secret_key, ExecutionId};
 
 cggmp24_tests::test_suite! {
     test: keygen_works,
-    generics: all_curves_and_hd,
+    generics: {
+        secp256k1: <cggmp24::suite::Secp256k1>,
+        secp256r1: <cggmp24::suite::Secp256r1>,
+        secp384r1: <cggmp24::suite::Secp384r1>,
+        stark: <cggmp24::suite::Stark>,
+        ed25519: <cggmp24_keygen::suite::Ed25519>,
+    },
     suites: {
-        n3: (3, false),
-        n5: (5, false),
-        n7: (7, false),
-        n10: (10, false),
-        n10_reliable: (10, true),
+        n3: (3, false, false),
+        n5: (5, false, false),
+        n7: (7, false, false),
+        n10: (10, false, false),
+        n10_reliable: (10, true, false),
+
+        #[cfg(feature = "hd-wallet")]
+        n3_hd: (3, false, true),
+        #[cfg(feature = "hd-wallet")]
+        n5_hd: (5, false, true),
+        #[cfg(feature = "hd-wallet")]
+        n7_hd: (7, false, true),
+        #[cfg(feature = "hd-wallet")]
+        n10_hd: (10, false, true),
+        #[cfg(feature = "hd-wallet")]
+        n10_reliable_hd: (10, true, true),
     }
 }
-fn keygen_works<S, Hd>(n: u16, reliable_broadcast: bool)
+fn keygen_works<S>(n: u16, reliable_broadcast: bool, hd: bool)
 where
-    S: Suite,
-    Hd: cggmp24_tests::OptionalHd<S>,
+    S: cggmp24_keygen::Suite,
 {
+    // suppress the unused variable warning
+    #[cfg(not(feature = "hd-wallet"))]
+    let _ = hd;
+
     let mut rng = DevRng::new();
 
     let eid: [u8; 32] = rng.gen();
@@ -36,7 +56,7 @@ where
                 cggmp24::keygen::<S>(eid, i, n).enforce_reliable_broadcast(reliable_broadcast);
 
             #[cfg(feature = "hd-wallet")]
-            let keygen = keygen.hd_wallet(Hd::ENABLED);
+            let keygen = keygen.hd_wallet(hd);
 
             keygen.start(&mut party_rng, party).await
         }
@@ -45,23 +65,38 @@ where
     .expect_ok()
     .into_vec();
 
-    validate_keygen_output(&mut rng, &key_shares, Hd::ENABLED);
+    validate_keygen_output(&mut rng, &key_shares, hd);
 }
 
 cggmp24_tests::test_suite! {
     test: threshold_keygen_works,
-    generics: all_curves_and_hd,
+    generics: {
+        secp256k1: <cggmp24::suite::Secp256k1>,
+        secp256r1: <cggmp24::suite::Secp256r1>,
+        secp384r1: <cggmp24::suite::Secp384r1>,
+        stark: <cggmp24::suite::Stark>,
+        ed25519: <cggmp24_keygen::suite::Ed25519>,
+    },
     suites: {
-        t2n3: (2, 3, false),
-        t3n5: (3, 5, false),
-        t3n5_reliable: (3, 5, true),
+        t2n3: (2, 3, false, false),
+        t3n5: (3, 5, false, false),
+        t3n5_reliable: (3, 5, true, false),
+        #[cfg(feature = "hd-wallet")]
+        t2n3_hd: (2, 3, false, true),
+        #[cfg(feature = "hd-wallet")]
+        t3n5_hd: (3, 5, false, true),
+        #[cfg(feature = "hd-wallet")]
+        t3n5_reliable_hd: (3, 5, true, true),
     }
 }
-fn threshold_keygen_works<S, Hd>(t: u16, n: u16, reliable_broadcast: bool)
+fn threshold_keygen_works<S>(t: u16, n: u16, reliable_broadcast: bool, hd: bool)
 where
-    S: Suite,
-    Hd: cggmp24_tests::OptionalHd<S>,
+    S: cggmp24_keygen::Suite,
 {
+    // suppress the unused variable warning
+    #[cfg(not(feature = "hd-wallet"))]
+    let _ = hd;
+
     let mut rng = DevRng::new();
 
     let eid: [u8; 32] = rng.gen();
@@ -77,7 +112,7 @@ where
                 .set_threshold(t);
 
             #[cfg(feature = "hd-wallet")]
-            let keygen = keygen.hd_wallet(Hd::ENABLED);
+            let keygen = keygen.hd_wallet(hd);
 
             keygen.start(&mut party_rng, party).await
         }
@@ -86,21 +121,32 @@ where
     .expect_ok()
     .into_vec();
 
-    validate_keygen_output::<S::Curve>(&mut rng, &key_shares, Hd::ENABLED);
+    validate_keygen_output::<S::Curve>(&mut rng, &key_shares, hd);
 }
 
 cggmp24_tests::test_suite! {
     test: threshold_keygen_sync_works,
-    generics: all_curves_and_hd,
+    generics: {
+        secp256k1: <cggmp24::suite::Secp256k1>,
+        secp256r1: <cggmp24::suite::Secp256r1>,
+        secp384r1: <cggmp24::suite::Secp384r1>,
+        stark: <cggmp24::suite::Stark>,
+        ed25519: <cggmp24_keygen::suite::Ed25519>,
+    },
     suites: {
-        t3n5: (3, 5),
+        t3n5: (3, 5, false),
+        #[cfg(feature = "hd-wallet")]
+        t3n5_hd: (3, 5, true),
     }
 }
-fn threshold_keygen_sync_works<S, Hd>(t: u16, n: u16)
+fn threshold_keygen_sync_works<S>(t: u16, n: u16, hd: bool)
 where
-    S: Suite,
-    Hd: cggmp24_tests::OptionalHd<S>,
+    S: cggmp24_keygen::Suite,
 {
+    // suppress the unused variable warning
+    #[cfg(not(feature = "hd-wallet"))]
+    let _ = hd;
+
     let mut rng = DevRng::new();
 
     let eid: [u8; 32] = rng.gen();
@@ -116,7 +162,7 @@ where
             let keygen = cggmp24::keygen::<S>(eid, i, n).set_threshold(t);
 
             #[cfg(feature = "hd-wallet")]
-            let keygen = keygen.hd_wallet(Hd::ENABLED);
+            let keygen = keygen.hd_wallet(hd);
 
             keygen.into_state_machine(party_rng)
         })
@@ -128,7 +174,7 @@ where
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    validate_keygen_output(&mut rng, &key_shares, Hd::ENABLED);
+    validate_keygen_output(&mut rng, &key_shares, hd);
 }
 
 pub(crate) fn validate_keygen_output<E: generic_ec::Curve>(

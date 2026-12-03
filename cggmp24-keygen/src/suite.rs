@@ -137,9 +137,10 @@ define_ciphersuite!(Stark {
     hd: hd_wallet::Stark,
 });
 
-/// Ciphersuite for [`generic_ec::curves::Ed25519`] curve that produces Starknet-compatible signatures
+/// Ciphersuite for [`generic_ec::curves::Ed25519`] curve
 ///
-/// Custom HD derivation [`hd_wallet::Edwards`] algorithm is provided, but it does not follow any existing standard.
+/// This ciphersuite can only be used to distributedly generate keys on edwards curve, but
+/// it cannot be used to run CGGMP24 signing protocol to produce ECDSA signatures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Default)]
 #[cfg(feature = "suite-ed25519")]
 pub struct Ed25519;
