@@ -5,7 +5,6 @@ use paillier_zk::{
     fast_paillier::utils,
     rug::{Complete, Integer},
 };
-use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use thiserror::Error;
@@ -63,17 +62,25 @@ fn derive_challenge<const M: usize, D: Digest>(
 
     // generate bools by hand since we don't have rand
     let mut es = [false; M];
-    let mut current = rng.next_u32();
-    let mut bits_generated = 0;
-    for e_ref in es.iter_mut() {
-        if bits_generated == 32 {
-            current = rng.next_u32();
-            bits_generated = 0;
-        }
-        *e_ref = (current & 1) == 1;
-        current >>= 1;
-    }
+    es.iter_mut()
+        .zip(generate_bits(&mut rng))
+        .for_each(|(e_i, bit_i)| *e_i = bit_i);
     Challenge { es }
+}
+
+/// Generates bits using provided PRNG
+fn generate_bits(rng: &mut impl rand_core::RngCore) -> impl Iterator<Item = bool> + '_ {
+    /// Converts `u32` into iter of bits, from most to least significant
+    fn u32_to_bits(x: u32) -> impl Iterator<Item = bool> {
+        // Iterator over masks for every bit in u32: `1 << 31`, `1 << 30`, ..., `1`
+        let masks = std::iter::successors(Some(1 << 31), |mask| {
+            Some(mask >> 1).filter(|mask| *mask != 0)
+        });
+
+        masks.map(move |mask| (x & mask) != 0)
+    }
+
+    std::iter::repeat_with(|| rng.next_u32()).flat_map(u32_to_bits)
 }
 
 /// Compute the proof for the given data, producing random commitment and
@@ -218,6 +225,95 @@ mod test {
             super::prove::<16, D>(&shared_state, &mut rng, data, &phi, &lambda).unwrap();
         if super::verify::<16, D>(&shared_state, data, &proof).is_ok() {
             panic!("proof should fail");
+        }
+    }
+
+    /// If we read N bits from bits generator, ceil(N/32) `next_u32()` calls must have been made
+    /// to the underlying rng
+    #[test]
+    fn bits_generator_consumes_bits_from_rng() {
+        struct CountCalls<R> {
+            next_u32_calls: usize,
+            inner: R,
+        }
+        impl<R: rand_core::RngCore> rand_core::RngCore for CountCalls<R> {
+            fn next_u32(&mut self) -> u32 {
+                self.next_u32_calls += 1;
+                self.inner.next_u32()
+            }
+
+            fn next_u64(&mut self) -> u64 {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+            fn fill_bytes(&mut self, _dest: &mut [u8]) {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+            fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), rand::Error> {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+        }
+
+        let mut rng = rand_dev::DevRng::new();
+        for bits in 0..1024 {
+            let mut rng = CountCalls {
+                next_u32_calls: 0,
+                inner: &mut rng,
+            };
+            let _generated_bits: Vec<bool> = super::generate_bits(&mut rng)
+                .take(bits)
+                .collect::<Vec<_>>();
+            assert_eq!(rng.next_u32_calls, bits.div_ceil(32));
+        }
+    }
+
+    /// Provide predefined list of `u32`s to the `generate_bits` which outputs bits.
+    /// Reconstruct back the original lits of `u32` from the generator output.
+    #[test]
+    fn bits_generator_output_reconstructs_back_to_u32() {
+        struct PredefinedRng<'a> {
+            next_u32: std::slice::Iter<'a, u32>,
+        }
+        impl<'a> rand_core::RngCore for PredefinedRng<'a> {
+            fn next_u32(&mut self) -> u32 {
+                *self.next_u32.next().unwrap()
+            }
+
+            fn next_u64(&mut self) -> u64 {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+            fn fill_bytes(&mut self, _dest: &mut [u8]) {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+            fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), rand::Error> {
+                unreachable!("`generate_bits` doesn't use this method")
+            }
+        }
+
+        let mut rng = rand_dev::DevRng::new();
+        for n in 1..128 {
+            eprintln!("n = {n}");
+            let expected: Vec<u32> =
+                std::iter::repeat_with(|| rand_core::RngCore::next_u32(&mut rng))
+                    .take(n)
+                    .collect();
+            let mut rng = PredefinedRng {
+                next_u32: expected.iter(),
+            };
+
+            let bits: Vec<bool> = super::generate_bits(&mut rng).take(n * 32).collect();
+
+            let actual: Vec<u32> = bits
+                .chunks(32)
+                .map(|actual_u32_bits: &[bool]| {
+                    let mut actual_u32 = 0_u32;
+                    for bit in actual_u32_bits {
+                        actual_u32 <<= 1;
+                        actual_u32 |= u32::from(*bit);
+                    }
+                    actual_u32
+                })
+                .collect();
+            assert_eq!(expected, actual);
         }
     }
 }
