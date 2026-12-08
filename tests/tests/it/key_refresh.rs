@@ -84,10 +84,9 @@ cggmp24_tests::test_suite! {
         t3n5_reliable: (3, 5, true),
     }
 }
-fn threshold_key_refresh_works<E>(t: u16, n: u16, reliable_broadcast: bool)
+fn threshold_key_refresh_works<S>(t: u16, n: u16, reliable_broadcast: bool)
 where
-    E: generic_ec::Curve + cggmp24_tests::CurveParams,
-    Point<E>: generic_ec::coords::HasAffineX<E>,
+    S: cggmp24::Suite,
 {
     let mut rng = rand_dev::DevRng::new();
 
@@ -98,9 +97,7 @@ where
         let party = cggmp24_tests::buffer_outgoing(party);
         let mut party_rng = rng.fork();
         async move {
-            let keygen = cggmp24::keygen::<E>(eid, i, n)
-                .set_security_level::<E::SecurityLevel>()
-                .set_digest::<E::Digest>()
+            let keygen = cggmp24::keygen::<S>(eid, i, n)
                 .enforce_reliable_broadcast(reliable_broadcast)
                 .set_threshold(t);
 
@@ -130,11 +127,11 @@ where
         let share = &incomplete_shares[usize::from(i)];
         async move {
             cggmp24_key_refresh::threshold::run_threshold_key_refresh::<
-                E,
+                S::Curve,
                 _,
                 _,
-                E::SecurityLevel,
-                E::Digest,
+                S::SecurityLevel,
+                S::Digest,
             >(&mut party_rng, party, eid, share, None, reliable_broadcast)
             .await
         }
@@ -144,7 +141,7 @@ where
     .into_vec();
 
     let shares: Vec<_> = refreshed.into_iter().map(|o| o.share).collect();
-    validate_keygen_output::<E, cggmp24_tests::HdDisabled>(&mut rng, &shares);
+    validate_keygen_output::<S::Curve>(&mut rng, &shares, false);
 
     for (i, share) in shares.iter().enumerate() {
         assert_eq!(share.shared_public_key, original_pk);
