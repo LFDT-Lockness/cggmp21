@@ -2304,6 +2304,10 @@ Key refresh re-randomizes secret shares without changing the joint public key.
 Section~\ref{sec:n-of-n-refresh} covers additive ($n$-out-of-$n$) shares; Section~\ref{sec:t-of-n-refresh} covers Shamir ($t$-out-of-$n$) shares produced by Section~\ref{sec:t-of-n-dkg}.
 \paragraph{Remark.}
 As in~\cite[Remark~4.1]{cggmp24}, while key refresh is in progress for a given key (parties and shares identified by~$\sid$), no other protocol operation on that same key--including presigning, signing, or another concurrent key refresh--should be executed.
+\paragraph{Remark.}
+A malformed $c_{j,i}$ makes its recipient abort before sending an acknowledgement, so that acknowledgement never exists.
+Every party waits until $\var{recvd}_i$ lists every party other than itself, and until then no honest party replaces its key share.
+A malicious party that sends no valid acknowledgement keeps the protocol from terminating, and every honest party stays on its old share.
 
 \subsubsection{Non-Threshold ($n$-out-of-$n$) Key Refresh}
 \label{sec:n-of-n-refresh}
@@ -2382,8 +2386,14 @@ Share-refresh protocol from~\cite[Figure~7]{cggmp24}, without Paillier/Pedersen 
 
     \item[\textbf{Output.}] \
     \begin{algorithmic}[1]
-        \State Receive $(\hat\psi_{j,k})_{k \in [n]} \in \Z_q^n$ from all parties,
-               and $c_{i,j} \in \Z_q$ from each $P_j$ with $j \neq i$
+        \State Receive $(\hat\psi_{j,k})_{k \in [n]} \in \Z_q^n$ from all parties
+        \State Let $\hat\psi_j = (\hat\psi_{j,k})_{k \in [n]}$ for every $j \in [n]$, including $j = i$
+        \If{$\var{echo\_enabled}$} \Comment{Reliability check}
+            \State Compute $h_i = H\bigl((\Encode[echo\_round3](\sid, \hat\psi_j))_{j \in [n]}\bigr)$ and send $h_i$ to all parties
+            \Statex \Comment{\parbox[t]{.34\linewidth}{party order, including $j = i$. Each proof message is bound to $\sid$. The private $c_{i,j}$ are not included}}
+            \State Upon receiving $h_j \in \Bit^\kappa$ from all parties, abort if $h_i \neq h_j$ for some $j \in [n]$
+        \EndIf
+        \State Receive $c_{i,j} \in \Z_q$ from each $P_j$ with $j \neq i$
         \For{$j \in [n] \setminus \{i\}$}
             \State Compute $\rho_{j,i} \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_mask](\sid, \rid, j, i, y_{j,i} \cdot Y_{i,j})\bigr)$
                    \Statex \Comment{\parbox[t]{.3\linewidth}{$j$ is sender, $i$ is recipient}}
@@ -2402,6 +2412,29 @@ Share-refresh protocol from~\cite[Figure~7]{cggmp24}, without Paillier/Pedersen 
                \Comment{\parbox[t]{.35\linewidth}{the $j = i$ term $x'_{i,i}$ is known locally}}
         \State Set $X^*_k = X_k + \sum_{j \in [n]} X'_{j,k}$ for every $k \in [n]$;
                let $\vec X^* = (X^*_k)_{k \in [n]}$
+    \end{algorithmic}
+
+    \item[\textbf{ACK Round.}] \
+    \begin{algorithmic}[1]
+        \State Let $\var{recvd}_i$ be an empty list of party indexes
+        \State Compute $(A^*_i; \tau^*_i) \gets \commit{sch}()$
+        \State Set $e^*_i \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_ack](\sid, i, \rid, A^*_i, \vec X^*)\bigr)$
+        \State Set $\psi^*_i = \prove{sch}(e^*_i; \tau^*_i, x^*_i)$
+        \State Send $(A^*_i, \psi^*_i)$ to all parties
+        \While{$\var{recvd}_i$ does not contain every index in $[n] \setminus \{i\}$}
+            \State Receive from $P_j$ either $(A^*_k, \psi^*_k)$ with $k = j$, or $(k, A^*_k, \psi^*_k)$
+            \If{$k = i$, or $k \notin [n]$, or $k$ is already in $\var{recvd}_i$}
+                \State Ignore the message
+            \Else
+                \State Set $e^*_k \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_ack](\sid, k, \rid, A^*_k, \vec X^*)\bigr)$
+                \If{$\verify{sch}(X^*_k, A^*_k, e^*_k, \psi^*_k)$}
+                    \State Append $k$ to $\var{recvd}_i$
+                    \State Send $(k, A^*_k, \psi^*_k)$ to all parties
+                \Else
+                    \State Ignore the message
+                \EndIf
+            \EndIf
+        \EndWhile
         \State \Return $(\rid, x^*_i, \vec X^*)$
     \end{algorithmic}
 
@@ -2498,8 +2531,14 @@ Share-refresh protocol from~\cite[Figure~7]{cggmp24}, without Paillier/Pedersen 
 
     \item[\textbf{Output.}] \
     \begin{algorithmic}[1]
-        \State Receive $(\hat\psi_{j,k})_{k \in \{1, \ldots, t-1\}}$ from all parties,
-               and $c_{i,j} \in \Z_q$ from each $P_j$ with $j \neq i$
+        \State Receive $(\hat\psi_{j,k})_{k \in \{1, \ldots, t-1\}}$ from all parties
+        \State Let $\hat\psi_j = (\hat\psi_{j,k})_{k \in \{1, \ldots, t-1\}}$ for every $j \in [n]$, including $j = i$
+        \If{$\var{echo\_enabled}$} \Comment{Reliability check}
+            \State Compute $h_i = H\bigl((\Encode[echo\_round3](\sid, \hat\psi_j))_{j \in [n]}\bigr)$ and send $h_i$ to all parties
+            \Statex \Comment{\parbox[t]{.34\linewidth}{party order, including $j = i$. Each proof message is bound to $\sid$. The private $c_{i,j}$ are not included}}
+            \State Upon receiving $h_j \in \Bit^\kappa$ from all parties, abort if $h_i \neq h_j$ for some $j \in [n]$
+        \EndIf
+        \State Receive $c_{i,j} \in \Z_q$ from each $P_j$ with $j \neq i$
         \For{$j \in [n] \setminus \{i\}$}
             \State Compute $\rho_{j,i} \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_mask](\sid, \rid, j, i, y_{j,i} \cdot Y_{i,j})\bigr)$
             \State Compute $z_{j,i} = c_{i,j} - \rho_{j,i} \bmod q$
@@ -2520,6 +2559,29 @@ Share-refresh protocol from~\cite[Figure~7]{cggmp24}, without Paillier/Pedersen 
             \State Set $X^*_k = X_k + \Phi(I(k))$
         \EndFor
         \State Let $\vec X^* = (X^*_k)_{k \in [n]}$
+    \end{algorithmic}
+
+    \item[\textbf{ACK Round.}] \
+    \begin{algorithmic}[1]
+        \State Let $\var{recvd}_i$ be an empty list of party indexes
+        \State Compute $(A^*_i; \tau^*_i) \gets \commit{sch}()$
+        \State Set $e^*_i \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_ack](\sid, i, \rid, A^*_i, \vec X^*)\bigr)$
+        \State Set $\psi^*_i = \prove{sch}(e^*_i; \tau^*_i, x^*_i)$
+        \State Send $(A^*_i, \psi^*_i)$ to all parties
+        \While{$\var{recvd}_i$ does not contain every index in $[n] \setminus \{i\}$}
+            \State Receive from $P_j$ either $(A^*_k, \psi^*_k)$ with $k = j$, or $(k, A^*_k, \psi^*_k)$
+            \If{$k = i$, or $k \notin [n]$, or $k$ is already in $\var{recvd}_i$}
+                \State Ignore the message
+            \Else
+                \State Set $e^*_k \in \Z_q = \hashtoscalar\bigl(\Encode[refresh\_ack](\sid, k, \rid, A^*_k, \vec X^*)\bigr)$
+                \If{$\verify{sch}(X^*_k, A^*_k, e^*_k, \psi^*_k)$}
+                    \State Append $k$ to $\var{recvd}_i$
+                    \State Send $(k, A^*_k, \psi^*_k)$ to all parties
+                \Else
+                    \State Ignore the message
+                \EndIf
+            \EndIf
+        \EndWhile
         \State \Return $(\rid, x^*_i, \vec X^*)$
     \end{algorithmic}
 

@@ -22,7 +22,7 @@ paillier-zk = { version = "0.7.0", path = "paillier-zk", default-features = fals
 fast-paillier = { version = "0.4.0", default-features = false }
 generic-ec = { version = "0.5", default-features = false }
 generic-ec-zkp = { version = "0.5", default-features = false }
-round-based = { version = "0.4.1", default-features = false }
+round-based = { version = "0.4.3", default-features = false }
 
 udigest = { version = "0.2.1", default-features = false }
 
