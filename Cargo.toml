@@ -20,7 +20,7 @@ key-share = { version = "0.7.1", path = "key-share", default-features = false }
 paillier-zk = { version = "0.7.0", path = "paillier-zk", default-features = false }
 
 fast-paillier = { version = "0.4.0", default-features = false }
-generic-ec = { version = "0.5", default-features = false }
+generic-ec = { version = "0.5.3", default-features = false }
 generic-ec-zkp = { version = "0.5", default-features = false }
 round-based = { version = "0.4.1", default-features = false }
 
@@ -56,6 +56,6 @@ num-bigint.opt-level = 3
 num-traits.opt-level = 3
 num-integer.opt-level = 3
 
-[patch.crates-io.fast-paillier]
-git = "https://github.com/LFDT-Lockness/fast-paillier"
-branch = "m"
+[patch.crates-io.generic-ec]
+git = "https://github.com/LFDT-Lockness/generic-ec"
+branch = "secp521r1"

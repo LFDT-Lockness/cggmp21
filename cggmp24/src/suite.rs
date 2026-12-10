@@ -245,6 +245,12 @@ pub use cggmp24_keygen::suite::Secp384r1;
 #[cfg(feature = "suite-secp384r1")]
 define_ciphersuite!(Secp384r1 {});
 
+#[cfg(feature = "suite-secp521r1")]
+#[doc(inline)]
+pub use cggmp24_keygen::suite::Secp521r1;
+// #[cfg(feature = "suite-secp521r1")]
+// define_ciphersuite!(Secp521r1 {});
+
 /// Validates that the input is an odd positive integer in the range as required by the security
 /// level
 ///
