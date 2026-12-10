@@ -130,6 +130,10 @@ pub struct PrecomputedKeyShares {
     aux_192bits: std::sync::OnceLock<
         Vec<cggmp24::key_share::DirtyAuxInfo<cggmp24::suite::SecurityLevel192>>,
     >,
+    #[serde(skip)]
+    aux_256bits: std::sync::OnceLock<
+        Vec<cggmp24::key_share::DirtyAuxInfo<cggmp24::suite::SecurityLevel256>>,
+    >,
 }
 
 #[serde_with::serde_as]
@@ -327,6 +331,20 @@ impl PrecomputedKeyShares {
         self.shares.insert(Self::key::<E>(t, n), shares);
     }
 
+    /// Checks whether aux data for the security level `L` is already precomputed for at least
+    /// `n` parties
+    pub fn has_aux<L: SecurityLevel>(&self, n: usize) -> bool {
+        let security_bits = L::KAPPA_BITS / 2;
+        self.aux
+            .get(&security_bits.to_string())
+            .is_some_and(|aux| aux.len() >= n)
+    }
+
+    /// Checks whether key shares for the given curve, `t` and `n` are already precomputed
+    pub fn has_shares<E: Curve>(&self, t: Option<u16>, n: u16) -> bool {
+        self.shares.contains_key(&Self::key::<E>(t, n))
+    }
+
     pub fn empty(chain_code: [u8; 32]) -> Self {
         Self {
             shares: Default::default(),
@@ -334,6 +352,7 @@ impl PrecomputedKeyShares {
             chain_code,
             aux_128bits: Default::default(),
             aux_192bits: Default::default(),
+            aux_256bits: Default::default(),
         }
     }
 }
@@ -351,6 +370,11 @@ impl HasAuxOfLevel<cggmp24::suite::SecurityLevel192> for PrecomputedKeyShares {
         Self::get_aux_inner(&self.aux_192bits, &self.aux, "192")
     }
 }
+impl HasAuxOfLevel<cggmp24::suite::SecurityLevel256> for PrecomputedKeyShares {
+    fn get_aux(&self) -> &[cggmp24::key_share::DirtyAuxInfo<cggmp24::suite::SecurityLevel256>] {
+        Self::get_aux_inner(&self.aux_256bits, &self.aux, "256")
+    }
+}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PregeneratedPrimes {
@@ -358,6 +382,12 @@ pub struct PregeneratedPrimes {
     primes_1536bits: Vec<Integer>,
     /// Primes of appropriate size that can be used as Paillier private key meeting 192 bits of security
     primes_3840bits: Vec<Integer>,
+    /// Primes of appropriate size that can be used as Paillier private key meeting 256 bits of security
+    ///
+    /// Generating these primes is very slow, so only a few of them are pregenerated, just enough
+    /// to run a single aux gen with 5 parties
+    #[serde(default)]
+    primes_7680bits: Vec<Integer>,
 }
 
 impl PregeneratedPrimes {
@@ -373,6 +403,7 @@ impl PregeneratedPrimes {
         match L::RSA_PRIME_BITLEN {
             1536 => Self::iter_inner::<L>(&self.primes_1536bits),
             3840 => Self::iter_inner::<L>(&self.primes_3840bits),
+            7680 => Self::iter_inner::<L>(&self.primes_7680bits),
             x => {
                 panic!("we did not pregenerate {x} bits primes")
             }
@@ -397,19 +428,35 @@ impl PregeneratedPrimes {
         })
     }
 
-    /// Generate enough primes so that you can do `amount` of key refreshes
-    pub fn generate<R>(amount: usize, rng: &mut R) -> Self
+    pub fn empty() -> Self {
+        Self {
+            primes_1536bits: vec![],
+            primes_3840bits: vec![],
+            primes_7680bits: vec![],
+        }
+    }
+
+    /// Generates primes of `bitlen` size (if necessary) so that you can do at least `amount` of
+    /// key refreshes with them
+    ///
+    /// Primes that are already generated are kept as is
+    pub fn ensure_generated<R>(&mut self, bitlen: u32, amount: usize, rng: &mut R)
     where
         R: RngCore,
     {
-        Self {
-            primes_1536bits: (0..amount * 4)
-                .map(|_| generate_blum_prime(rng, 1536))
-                .collect(),
-            primes_3840bits: (0..amount * 4)
-                .map(|_| generate_blum_prime(rng, 3840))
-                .collect(),
+        let primes = match bitlen {
+            1536 => &mut self.primes_1536bits,
+            3840 => &mut self.primes_3840bits,
+            7680 => &mut self.primes_7680bits,
+            x => panic!("unsupported primes bit length {x}"),
+        };
+        let missing = (amount * 4).saturating_sub(primes.len());
+        if missing == 0 {
+            eprintln!("{bitlen} bits primes are already pregenerated");
+            return;
         }
+        eprintln!("generating {missing} primes of {bitlen} bits");
+        primes.extend((0..missing).map(|_| generate_blum_prime(rng, bitlen)));
     }
 }
 

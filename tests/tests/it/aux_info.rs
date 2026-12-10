@@ -98,3 +98,9 @@ where
     sig.verify(&key_shares[0].core.shared_public_key, &message_to_sign)
         .expect("signature is not valid");
 }
+
+/// secp521r1 is by far the slowest curve, so we only run a single 3-out-of-5 aux gen on it
+#[test]
+fn aux_gen_works_secp521r1_t3n5() {
+    aux_gen_works::<cggmp24::suite::Secp521r1>(3, 5, false)
+}
