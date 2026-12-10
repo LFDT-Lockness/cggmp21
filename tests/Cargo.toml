@@ -7,8 +7,7 @@ publish = false
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-cggmp24 = { workspace = true, default-features = false, features = ["all-curves", "spof", "state-machine"] }
-cggmp24-key-refresh = { workspace = true }
+cggmp24 = { workspace = true, default-features = false, features = ["all-suites", "spof", "state-machine"] }
 
 hd-wallet = { workspace = true, optional = true }
 
@@ -22,14 +21,14 @@ rand = { workspace = true }
 rand_dev = { workspace = true }
 
 digest.workspace = true
+udigest.workspace = true
 sha2 = { workspace = true }
 
 round-based = { workspace = true, features = ["derive", "sim", "state-machine"] }
 generic-ec = { workspace = true, features = ["serde", "all-curves", "std"] }
 
 bpaf = "0.7"
-include_dir = "0.7"
-ciborium = "0.2"
+ciborium = { version = "0.2", optional = true }
 
 futures = "0.3"
 pin-project = "1"
@@ -39,19 +38,29 @@ lazy_static = "1.4"
 # external verifiers
 secp256k1 = { version = "0.26", features = ["global-context", "bitcoin-hashes"] }
 starknet-crypto = { version = "0.6" }
-starknet-core = { version = "0.6" }
+p384 = { version = "0.14", features = ["ecdsa"] }
+
+thiserror.workspace = true
+
+[dev-dependencies]
+cggmp24-keygen = { workspace = true, features = ["suite-ed25519"] }
+cggmp24-key-refresh = { workspace = true }
+
 starknet-accounts = { version = "0.5" }
+starknet-core = { version = "0.6" }
 starknet-providers = { version = "0.6" }
 starknet-signers = { version = "0.4" }
 url = "2.4"
+ciborium = "0.2"
 
-[dev-dependencies]
 criterion = "0.5"
+
+include_dir = "0.7"
 
 [features]
 default = ["backend-num-bigint"]
 
-hd-wallet = ["dep:hd-wallet", "cggmp24/hd-wallet", "cggmp24/hd-slip10", "cggmp24/hd-stark", "cggmp24-key-refresh/hd-wallet"]
+hd-wallet = ["dep:hd-wallet", "dep:ciborium", "cggmp24/hd-wallet", "cggmp24-key-refresh/hd-wallet"]
 
 backend-rug = ["cggmp24/backend-rug"]
 backend-num-bigint = ["cggmp24/backend-num-bigint"]

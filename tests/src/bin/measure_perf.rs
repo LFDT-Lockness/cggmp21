@@ -1,16 +1,9 @@
 use anyhow::Context;
 use cggmp24::{
-    key_share::Validate,
-    progress::PerfProfiler,
-    security_level::{SecurityLevel, SecurityLevel128},
-    signing::DataToSign,
-    ExecutionId,
+    key_share::Validate, progress::PerfProfiler, signing::DataToSign, suite::Suite, ExecutionId,
 };
 use rand::Rng;
 use rand_dev::DevRng;
-use sha2::Sha256;
-
-type E = generic_ec::curves::Secp256k1;
 
 struct Args {
     n: Vec<u16>,
@@ -20,7 +13,6 @@ struct Args {
     bench_aux_data_gen: bool,
     bench_signing: bool,
     optimize_multiexp: bool,
-    custom_sec_level: bool,
 }
 
 fn args() -> Args {
@@ -38,7 +30,6 @@ fn args() -> Args {
     let bench_aux_data_gen = bpaf::long("no-bench-aux-data-gen").switch().map(|b| !b);
     let bench_signing = bpaf::long("no-bench-signing").switch().map(|b| !b);
     let optimize_multiexp = bpaf::long("optimize-multiexp").switch();
-    let custom_sec_level = bpaf::long("custom-sec-level").switch();
 
     bpaf::construct!(Args {
         n,
@@ -48,22 +39,16 @@ fn args() -> Args {
         bench_aux_data_gen,
         bench_signing,
         optimize_multiexp,
-        custom_sec_level,
     })
     .to_options()
     .run()
 }
 fn main() {
     let args = args();
-    if args.custom_sec_level {
-        // do_becnhmarks::<CustomSecLevel>(args)
-        panic!("you need to manually set a sec level you want in the code and uncomment the line above")
-    } else {
-        do_becnhmarks::<SecurityLevel128>(args)
-    }
+    do_becnhmarks::<cggmp24::suite::Secp256k1>(args)
 }
 
-fn do_becnhmarks<L: SecurityLevel>(args: Args) {
+fn do_becnhmarks<S: Suite>(args: Args) {
     let mut rng = DevRng::new();
 
     for n in args.n {
@@ -72,17 +57,18 @@ fn do_becnhmarks<L: SecurityLevel>(args: Args) {
 
         if args.bench_primes_gen {
             let start = std::time::Instant::now();
-            let _primes =
-                std::iter::repeat_with(|| cggmp24::PregeneratedPrimes::<L>::generate(&mut rng))
-                    .take(n.into())
-                    .collect::<Vec<_>>();
+            let _primes = std::iter::repeat_with(|| {
+                cggmp24::PregeneratedPrimes::<S::SecurityLevel>::generate(&mut rng)
+            })
+            .take(n.into())
+            .collect::<Vec<_>>();
             let took = std::time::Instant::now().duration_since(start);
 
             println!("Primes generation (avg): {:?}", took / n.into());
             println!();
         }
 
-        let non_threshold_key_shares: Option<Vec<cggmp24::IncompleteKeyShare<E>>> =
+        let non_threshold_key_shares: Option<Vec<cggmp24::IncompleteKeyShare<S::Curve>>> =
             if args.bench_non_threshold_keygen || args.bench_signing {
                 let eid: [u8; 32] = rng.gen();
                 let eid = ExecutionId::new(&eid);
@@ -93,9 +79,8 @@ fn do_becnhmarks<L: SecurityLevel>(args: Args) {
                     let mut profiler = PerfProfiler::new();
 
                     async move {
-                        let key_share = cggmp24::keygen(eid, i, n)
+                        let key_share = cggmp24::keygen::<S>(eid, i, n)
                             .set_progress_tracer(&mut profiler)
-                            .set_security_level::<L>()
                             .start(&mut party_rng, party)
                             .await
                             .context("keygen failed")?;
@@ -118,7 +103,7 @@ fn do_becnhmarks<L: SecurityLevel>(args: Args) {
                 None
             };
 
-        let _threshold_key_shares: Option<Vec<cggmp24::IncompleteKeyShare<E>>> =
+        let _threshold_key_shares: Option<Vec<cggmp24::IncompleteKeyShare<S::Curve>>> =
             if args.bench_threshold_keygen {
                 let t = n - 1;
 
@@ -131,10 +116,9 @@ fn do_becnhmarks<L: SecurityLevel>(args: Args) {
                     let mut profiler = PerfProfiler::new();
 
                     async move {
-                        let key_share = cggmp24::keygen(eid, i, n)
+                        let key_share = cggmp24::keygen::<S>(eid, i, n)
                             .set_threshold(t)
                             .set_progress_tracer(&mut profiler)
-                            .set_security_level::<L>()
                             .start(&mut party_rng, party)
                             .await
                             .context("keygen failed")?;
@@ -155,12 +139,12 @@ fn do_becnhmarks<L: SecurityLevel>(args: Args) {
                 None
             };
 
-        let mut aux_data: Option<Vec<cggmp24::key_share::AuxInfo<L>>> =
+        let mut aux_data: Option<Vec<cggmp24::key_share::AuxInfo<S::SecurityLevel>>> =
             if args.bench_aux_data_gen || args.bench_signing {
                 let eid: [u8; 32] = rng.gen();
                 let eid = ExecutionId::new(&eid);
 
-                let mut primes = cggmp24_tests::cached::PRIMES.iter::<L>();
+                let mut primes = cggmp24_tests::cached::PRIMES.iter::<S::SecurityLevel>();
 
                 let outputs = round_based::sim::run(n, |i, party| {
                     let mut party_rng = rng.fork();
@@ -218,7 +202,7 @@ fn do_becnhmarks<L: SecurityLevel>(args: Args) {
             );
             println!(
                 "Size of exponents: {:?}",
-                cggmp24::security_level::max_exponents_size::<L>()
+                cggmp24::suite::max_exponents_size::<S::SecurityLevel>()
             );
             println!();
         }
@@ -243,7 +227,7 @@ fn do_becnhmarks<L: SecurityLevel>(args: Args) {
             let signers_indexes_at_keygen = &(0..n).collect::<Vec<_>>();
 
             let message_to_sign = b"Dfns rules!";
-            let message_to_sign = DataToSign::digest::<Sha256>(message_to_sign);
+            let message_to_sign = DataToSign::<S>::digest(message_to_sign);
 
             let perf_reports = round_based::sim::run_with_setup(&shares, |i, party, share| {
                 let mut party_rng = rng.fork();

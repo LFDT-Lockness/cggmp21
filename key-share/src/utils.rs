@@ -4,9 +4,9 @@ mod hex_or_bin;
 #[cfg(all(feature = "serde", feature = "hd-wallet"))]
 pub use hex_or_bin::HexOrBin;
 
-// `hex` dependnecy is only needed when both `serde` and `hd-wallets` features are on.
+// `hex` dependnecy is only needed when both `serde` and `hd-wallet` features are on.
 // However, we can't express that in Cargo.toml, so whenever `serde` feature is on and
-// `hd-wallets` is off, unused dependency is introduced.
+// `hd-wallet` is off, unused dependency is introduced.
 #[cfg(all(feature = "serde", not(feature = "hd-wallet")))]
 use hex as _;
 

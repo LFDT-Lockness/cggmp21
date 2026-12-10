@@ -7,6 +7,7 @@
 
 #![allow(non_snake_case, clippy::too_many_arguments)]
 #![forbid(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![no_std]
 
 extern crate alloc;
@@ -14,7 +15,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod progress;
-pub mod security_level;
+pub mod suite;
 
 /// Non-threshold DKG specific types
 mod non_threshold;
@@ -27,30 +28,22 @@ mod utils;
 
 use alloc::vec::Vec;
 
-use digest::Digest;
-use generic_ec::Curve;
 use rand_core::{CryptoRng, RngCore};
 use round_based::{Mpc, MsgId, PartyIndex};
 
 #[doc(inline)]
 pub use key_share;
 
-use crate::progress::Tracer;
 use crate::{
     errors::IoError,
     key_share::{CoreKeyShare, InvalidCoreShare},
-    security_level::SecurityLevel,
+    progress::Tracer,
 };
 
 pub use self::execution_id::ExecutionId;
 #[doc(no_inline)]
 pub use self::msg::{non_threshold::Msg as NonThresholdMsg, threshold::Msg as ThresholdMsg};
-
-/// Defines default choice for digest and security level used across the crate
-mod default_choice {
-    pub type Digest = sha2::Sha256;
-    pub type SecurityLevel = crate::security_level::SecurityLevel128;
-}
+pub use self::suite::Suite;
 
 #[doc = include_str!("../docs/mpc_message.md")]
 pub mod msg {
@@ -70,24 +63,14 @@ pub mod msg {
 /// threshold DKG
 ///
 /// [`set_threshold`]: GenericKeygenBuilder::set_threshold
-pub type KeygenBuilder<
-    'a,
-    E,
-    L = crate::default_choice::SecurityLevel,
-    D = crate::default_choice::Digest,
-> = GenericKeygenBuilder<'a, E, NonThreshold, L, D>;
+pub type KeygenBuilder<'a, S> = GenericKeygenBuilder<'a, S, NonThreshold>;
 
 /// Threshold keygen builder
-pub type ThresholdKeygenBuilder<
-    'a,
-    E,
-    L = crate::default_choice::SecurityLevel,
-    D = crate::default_choice::Digest,
-> = GenericKeygenBuilder<'a, E, WithThreshold, L, D>;
+pub type ThresholdKeygenBuilder<'a, S> = GenericKeygenBuilder<'a, S, WithThreshold>;
 
 /// Key generation entry point with choice for threshold or non-threshold
 /// variant
-pub struct GenericKeygenBuilder<'a, E: Curve, M, L: SecurityLevel, D: Digest> {
+pub struct GenericKeygenBuilder<'a, S: Suite, M> {
     i: u16,
     n: u16,
     reliable_broadcast_enforced: bool,
@@ -96,7 +79,7 @@ pub struct GenericKeygenBuilder<'a, E: Curve, M, L: SecurityLevel, D: Digest> {
     tracer: Option<&'a mut dyn Tracer>,
     #[cfg(feature = "hd-wallet")]
     hd_enabled: bool,
-    _params: core::marker::PhantomData<(E, L, D)>,
+    _params: core::marker::PhantomData<S>,
 }
 
 /// Indicates non-threshold DKG
@@ -104,11 +87,9 @@ pub struct NonThreshold;
 /// Indicates threshold DKG
 pub struct WithThreshold(u16);
 
-impl<'a, E, L, D> GenericKeygenBuilder<'a, E, NonThreshold, L, D>
+impl<'a, S> GenericKeygenBuilder<'a, S, NonThreshold>
 where
-    E: Curve,
-    L: SecurityLevel,
-    D: Digest + Clone + 'static,
+    S: Suite,
 {
     /// Constructs [KeygenBuilder]
     ///
@@ -128,53 +109,16 @@ where
     }
 }
 
-impl<'a, E, L, D, M> GenericKeygenBuilder<'a, E, M, L, D>
+impl<'a, S, M> GenericKeygenBuilder<'a, S, M>
 where
-    E: Curve,
-    L: SecurityLevel,
-    D: Digest + Clone + 'static,
+    S: Suite,
 {
     /// Specifies to generate key shares for a threshold scheme
-    pub fn set_threshold(self, t: u16) -> GenericKeygenBuilder<'a, E, WithThreshold, L, D> {
+    pub fn set_threshold(self, t: u16) -> GenericKeygenBuilder<'a, S, WithThreshold> {
         GenericKeygenBuilder {
             i: self.i,
             n: self.n,
             optional_t: WithThreshold(t),
-            reliable_broadcast_enforced: self.reliable_broadcast_enforced,
-            execution_id: self.execution_id,
-            tracer: self.tracer,
-            #[cfg(feature = "hd-wallet")]
-            hd_enabled: self.hd_enabled,
-            _params: core::marker::PhantomData,
-        }
-    }
-    /// Specifies another hash function to use
-    pub fn set_digest<D2>(self) -> GenericKeygenBuilder<'a, E, M, L, D2>
-    where
-        D2: Digest + Clone + 'static,
-    {
-        GenericKeygenBuilder {
-            i: self.i,
-            n: self.n,
-            optional_t: self.optional_t,
-            reliable_broadcast_enforced: self.reliable_broadcast_enforced,
-            execution_id: self.execution_id,
-            tracer: self.tracer,
-            #[cfg(feature = "hd-wallet")]
-            hd_enabled: self.hd_enabled,
-            _params: core::marker::PhantomData,
-        }
-    }
-
-    /// Specifies [security level](crate::security_level)
-    pub fn set_security_level<L2>(self) -> GenericKeygenBuilder<'a, E, M, L2, D>
-    where
-        L2: SecurityLevel,
-    {
-        GenericKeygenBuilder {
-            i: self.i,
-            n: self.n,
-            optional_t: self.optional_t,
             reliable_broadcast_enforced: self.reliable_broadcast_enforced,
             execution_id: self.execution_id,
             tracer: self.tracer,
@@ -198,25 +142,33 @@ where
         }
     }
 
-    #[cfg(feature = "hd-wallet")]
     /// Specifies whether HD derivation is enabled for a key
+    ///
+    /// Defaults to `true` even if `S` does not support HD derivation: for such ciphersuites, the
+    /// chain code will be generated, but it will be impossible to specify derivation path in the
+    /// signing. This behavior is intentional: HD derivation could be added to the ciphersuite in
+    /// the future, but generating chain code and updating existing key shares is challenging in
+    /// practice.
+    #[cfg(feature = "hd-wallet")]
     pub fn hd_wallet(mut self, v: bool) -> Self {
         self.hd_enabled = v;
         self
     }
 }
 
-impl<'a, E, L, D> GenericKeygenBuilder<'a, E, NonThreshold, L, D>
+impl<'a, S> GenericKeygenBuilder<'a, S, NonThreshold>
 where
-    E: Curve,
-    L: SecurityLevel,
-    D: Digest + Clone + 'static,
+    S: Suite,
 {
     /// Starts key generation
-    pub async fn start<R, M>(self, rng: &mut R, party: M) -> Result<CoreKeyShare<E>, KeygenError>
+    pub async fn start<R, M>(
+        self,
+        rng: &mut R,
+        party: M,
+    ) -> Result<CoreKeyShare<S::Curve>, KeygenError>
     where
         R: RngCore + CryptoRng,
-        M: Mpc<ProtocolMessage = non_threshold::Msg<E, L, D>>,
+        M: Mpc<ProtocolMessage = non_threshold::Msg<S>>,
     {
         non_threshold::run_keygen(
             self.tracer,
@@ -240,8 +192,8 @@ where
         self,
         rng: &'a mut R,
     ) -> impl round_based::state_machine::StateMachine<
-        Output = Result<CoreKeyShare<E>, KeygenError>,
-        Msg = non_threshold::Msg<E, L, D>,
+        Output = Result<CoreKeyShare<S::Curve>, KeygenError>,
+        Msg = non_threshold::Msg<S>,
     > + 'a
     where
         R: RngCore + CryptoRng,
@@ -250,17 +202,19 @@ where
     }
 }
 
-impl<'a, E, L, D> GenericKeygenBuilder<'a, E, WithThreshold, L, D>
+impl<'a, S> GenericKeygenBuilder<'a, S, WithThreshold>
 where
-    E: Curve,
-    L: SecurityLevel,
-    D: Digest + Clone + 'static,
+    S: Suite,
 {
     /// Starts threshold key generation
-    pub async fn start<R, M>(self, rng: &mut R, party: M) -> Result<CoreKeyShare<E>, KeygenError>
+    pub async fn start<R, M>(
+        self,
+        rng: &mut R,
+        party: M,
+    ) -> Result<CoreKeyShare<S::Curve>, KeygenError>
     where
         R: RngCore + CryptoRng,
-        M: Mpc<ProtocolMessage = threshold::Msg<E, L, D>>,
+        M: Mpc<ProtocolMessage = threshold::Msg<S>>,
     {
         threshold::run_threshold_keygen(
             self.tracer,
@@ -285,8 +239,8 @@ where
         self,
         rng: &'a mut R,
     ) -> impl round_based::state_machine::StateMachine<
-        Output = Result<CoreKeyShare<E>, KeygenError>,
-        Msg = threshold::Msg<E, L, D>,
+        Output = Result<CoreKeyShare<S::Curve>, KeygenError>,
+        Msg = threshold::Msg<S>,
     > + 'a
     where
         R: RngCore + CryptoRng,
@@ -299,13 +253,14 @@ where
 #[derive(Debug, displaydoc::Display)]
 #[cfg_attr(feature = "std", derive(thiserror::Error))]
 #[displaydoc("keygen protocol is failed to complete")]
-pub struct KeygenError(#[cfg_attr(feature = "std", source)] Reason);
+pub struct KeygenError(#[cfg_attr(feature = "std", source)] alloc::boxed::Box<Reason>);
 
 crate::errors::impl_from! {
     impl From for KeygenError {
-        err: KeygenAborted => KeygenError(Reason::Aborted(err)),
-        err: IoError => KeygenError(Reason::IoError(err)),
-        err: Bug => KeygenError(Reason::Bug(err)),
+        err: KeygenAborted => KeygenError(alloc::boxed::Box::new(Reason::Aborted(err))),
+        err: IoError => KeygenError(alloc::boxed::Box::new(Reason::IoError(err))),
+        err: Bug => KeygenError(alloc::boxed::Box::new(Reason::Bug(err))),
+        err: InvalidInput => KeygenError(alloc::boxed::Box::new(Reason::InvalidInput(err))),
     }
 }
 
@@ -318,8 +273,10 @@ enum Reason {
     #[displaydoc("i/o error")]
     IoError(#[cfg_attr(feature = "std", source)] IoError),
     /// Bug occurred
-    #[displaydoc("bug occurred")]
+    #[displaydoc("bug occurred: {0}")]
     Bug(Bug),
+    #[displaydoc("invalid input")]
+    InvalidInput(#[cfg_attr(feature = "std", source)] InvalidInput),
 }
 
 impl From<KeygenAborted> for Reason {
@@ -365,10 +322,30 @@ enum Bug {
     ZeroPk,
 }
 
+#[derive(Debug, displaydoc::Display)]
+#[cfg_attr(feature = "std", derive(thiserror::Error))]
+enum InvalidInput {
+    #[displaydoc("too few parties n={n}, at least 2 parties are required")]
+    TooFewParties { n: u16 },
+    #[displaydoc("own index is out of bounds: i={i}, n={n}; it must be that i < n")]
+    OwnIndex { i: u16, n: u16 },
+    #[displaydoc(
+        "invalid threshold t={t} for number of parties n={n}; it must be that 2 <= t <= n"
+    )]
+    InvalidThreshold { t: u16, n: u16 },
+}
+
 /// Distributed key generation protocol
 ///
-/// Each party of the protocol should have uniquely assigned index $i$ such that $0 \le i < n$
-/// (where $n$ is amount of parties in the protocol).
-pub fn keygen<E: Curve>(eid: ExecutionId, i: u16, n: u16) -> KeygenBuilder<E> {
+/// Takes globally unique execution id `eid` (all parties must have the same `eid` for this protocol
+/// execution), index of the party `i` and number of parties `n`.
+///
+/// Accepts a generic `S`, a Cipher[`Suite`] that determines which type of key will be generated
+/// (e.g. of which curve), and what cryptographic parameters to use in the protocol.
+///
+/// We provide a bunch of suites out-of-box: [Secp256k1](suite::Secp256k1) (produces
+/// Bitcoin-compatible signatures), [Stark](suite::Stark) (produces Starknet-compatible signatures),
+/// and others. See [suite] module for more.
+pub fn keygen<S: Suite>(eid: ExecutionId, i: u16, n: u16) -> KeygenBuilder<S> {
     KeygenBuilder::new(eid, i, n)
 }

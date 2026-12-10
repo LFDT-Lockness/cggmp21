@@ -1,4 +1,3 @@
-use digest::Digest;
 use futures::SinkExt;
 use paillier_zk::{backend::Integer, no_small_factor as π_fac, paillier_blum_modulus as π_mod};
 use rand_core::{CryptoRng, RngCore};
@@ -12,8 +11,8 @@ use crate::{
     errors::IoError,
     key_share::{AuxInfo, DirtyAuxInfo, PedersenParams, Validate},
     progress::Tracer,
-    security_level::SecurityLevel,
-    utils::{self, collect_blame, AbortBlame},
+    suite::SecurityLevel,
+    utils,
     zk::ring_pedersen_parameters as π_prm,
     ExecutionId,
 };
@@ -31,15 +30,15 @@ macro_rules! prefixed {
 #[serde(bound = "")]
 // 3 kilobytes for the largest option, and 2.5 kilobytes for second largest
 #[allow(clippy::large_enum_variant)]
-pub enum Msg<D: Digest, L: SecurityLevel> {
+pub enum Msg<L: SecurityLevel> {
     /// Round 1 message
-    Round1(MsgRound1<D>),
+    Round1(MsgRound1<L>),
     /// Round 2 message
     Round2(MsgRound2<L>),
     /// Round 3 message
     Round3(MsgRound3),
     /// Reliability check message (optional additional round)
-    ReliabilityCheck(MsgReliabilityCheck<D>),
+    ReliabilityCheck(MsgReliabilityCheck<L>),
 }
 
 /// Message from round 1
@@ -47,10 +46,10 @@ pub enum Msg<D: Digest, L: SecurityLevel> {
 #[udigest(tag = prefixed!("round1"))]
 #[udigest(bound = "")]
 #[serde(bound = "")]
-pub struct MsgRound1<D: Digest> {
+pub struct MsgRound1<L: SecurityLevel> {
     /// $V_i$
     #[udigest(as_bytes)]
-    pub commitment: digest::Output<D>,
+    pub commitment: digest::Output<L::Digest>,
 }
 /// Message from round 2
 #[derive(Clone, Serialize, Deserialize, udigest::Digestable)]
@@ -71,8 +70,7 @@ pub struct MsgRound2<L: SecurityLevel> {
     #[udigest(as = utils::encoding::Integer)]
     pub t: Integer,
     /// $\hat \psi_i$
-    // this should be L::M instead, but no rustc support yet
-    pub params_proof: π_prm::Proof<{ crate::security_level::M }>,
+    pub params_proof: π_prm::Proof,
     /// $\rho_i$
     // ideally it would be [u8; L::SECURITY_BYTES], but no rustc support yet
     #[serde(with = "hex")]
@@ -87,8 +85,7 @@ pub struct MsgRound2<L: SecurityLevel> {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct MsgRound3 {
     /// $\psi_i$
-    // this should be L::M instead, but no rustc support yet
-    pub mod_proof: π_mod::NiProof<{ crate::security_level::M }>,
+    pub mod_proof: π_mod::NiProof,
     /// $\phi_i^j$
     pub fac_proof: π_fac::NiProof,
 }
@@ -96,12 +93,10 @@ pub struct MsgRound3 {
 /// Message from an optional round that enforces reliability check
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
-pub struct MsgReliabilityCheck<D: Digest>(pub digest::Output<D>);
+pub struct MsgReliabilityCheck<L: SecurityLevel>(pub digest::Output<L::Digest>);
 
 mod unambiguous {
-    use digest::Digest;
-
-    use crate::{ExecutionId, SecurityLevel};
+    use crate::{suite::SecurityLevel, ExecutionId};
 
     #[derive(udigest::Digestable)]
     #[udigest(tag = prefixed!("proof_prm"))]
@@ -141,13 +136,13 @@ mod unambiguous {
     #[derive(udigest::Digestable)]
     #[udigest(tag = prefixed!("echo_round"))]
     #[udigest(bound = "")]
-    pub struct Echo<'a, D: Digest> {
+    pub struct Echo<'a, L: SecurityLevel> {
         pub sid: ExecutionId<'a>,
-        pub commitment: &'a super::MsgRound1<D>,
+        pub commitment: &'a super::MsgRound1<L>,
     }
 }
 
-pub async fn run_aux_gen<R, M, L, D>(
+pub async fn run_aux_gen<R, M, L>(
     i: u16,
     n: u16,
     mut rng: &mut R,
@@ -160,9 +155,8 @@ pub async fn run_aux_gen<R, M, L, D>(
 ) -> Result<AuxInfo<L>, KeyRefreshError>
 where
     R: RngCore + CryptoRng,
-    M: Mpc<ProtocolMessage = Msg<D, L>>,
+    M: Mpc<ProtocolMessage = Msg<L>>,
     L: SecurityLevel,
-    D: Digest + Clone + 'static,
 {
     tracer.protocol_begins();
 
@@ -172,9 +166,9 @@ where
     let MpcParty { delivery, .. } = party.into_party();
     let (incomings, mut outgoings) = delivery.split();
 
-    let mut rounds = RoundsRouter::<Msg<D, L>>::builder();
-    let round1 = rounds.add_round(RoundInput::<MsgRound1<D>>::broadcast(i, n));
-    let round1_sync = rounds.add_round(RoundInput::<MsgReliabilityCheck<D>>::broadcast(i, n));
+    let mut rounds = RoundsRouter::<Msg<L>>::builder();
+    let round1 = rounds.add_round(RoundInput::<MsgRound1<L>>::broadcast(i, n));
+    let round1_sync = rounds.add_round(RoundInput::<MsgReliabilityCheck<L>>::broadcast(i, n));
     let round2 = rounds.add_round(RoundInput::<MsgRound2<L>>::broadcast(i, n));
     let round3 = rounds.add_round(RoundInput::<MsgRound3>::p2p(i, n));
     let mut rounds = rounds.listen(incomings);
@@ -192,8 +186,11 @@ where
     let (my_pedersen_params, phi_hat_N, lambda) =
         utils::generate_pedersen_params(rng, hat_p, hat_q)?;
 
+    let security = utils::SecurityParams::new::<L>();
+
     tracer.stage("Prove Πprm (ψˆ_i)");
-    let hat_psi = π_prm::prove::<{ crate::security_level::M }, D>(
+    let hat_psi = π_prm::prove::<L::Digest>(
+        &security.pi_prm,
         &unambiguous::ProofPrm { sid, prover: i },
         &mut rng,
         &my_pedersen_params,
@@ -222,7 +219,7 @@ where
             nonce
         },
     };
-    let hash_commit = udigest::hash::<D>(&unambiguous::HashCom {
+    let hash_commit = udigest::hash::<L::Digest>(&unambiguous::HashCom {
         sid,
         prover: i,
         decommitment: &decommitment,
@@ -251,7 +248,7 @@ where
     // Optional reliability check
     if reliable_broadcast_enforced {
         tracer.stage("Hash received msgs (reliability check)");
-        let h_i = udigest::hash_iter::<D>(
+        let h_i = udigest::hash_iter::<L::Digest>(
             commitments
                 .iter_including_me(&commitment)
                 .map(|commitment| unambiguous::Echo { sid, commitment }),
@@ -276,14 +273,17 @@ where
         tracer.msgs_received();
 
         tracer.stage("Assert other parties hashed messages (reliability check)");
-        let parties_have_different_hashes = hashes
-            .into_iter_indexed()
-            .filter(|(_j, _msg_id, h_j)| h_i != h_j.0)
-            .map(|(j, msg_id, _)| AbortBlame::new(j, msg_id, msg_id))
-            .collect::<Vec<_>>();
-        if !parties_have_different_hashes.is_empty() {
-            return Err(ProtocolAborted::round1_not_reliable(parties_have_different_hashes).into());
-        }
+        utils::collect_simple_blame(
+            &hashes,
+            |_j, h_j| {
+                if h_i != h_j.0 {
+                    Err(())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .map_err(|_| ProtocolAborted::Round1NotReliable)?;
     }
 
     tracer.send_msg();
@@ -305,31 +305,42 @@ where
 
     // validate decommitments
     tracer.stage("Validate round 1 decommitments");
-    let blame = collect_blame(&decommitments, &commitments, |j, decomm, comm| {
-        let com_expected = udigest::hash::<D>(&unambiguous::HashCom {
+    utils::collect_blame(&decommitments, &commitments, |j, decomm, comm| {
+        let com_expected = udigest::hash::<L::Digest>(&unambiguous::HashCom {
             sid,
             prover: j,
             decommitment: decomm,
         });
-        com_expected != comm.commitment
-    });
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_decommitment(blame).into());
-    }
+        if com_expected != comm.commitment {
+            Err(())
+        } else {
+            Ok(())
+        }
+    })
+    .map_err(ProtocolAborted::InvalidDecommitment)?;
     // validate parameters and param_proofs
     tracer.stage("Validate pedersen params consistency");
-    let blame = utils::collect_simple_blame(&decommitments, |_, d| {
+    utils::collect_simple_blame(&decommitments, |_, d| {
         if [&d.N, &d.hat_N]
             .iter()
-            .any(|biprime| !crate::security_level::validate_public_paillier_key_size::<L>(biprime))
+            .any(|biprime| !crate::suite::validate_public_paillier_in_range::<L>(biprime))
         {
-            return true;
+            return Err(());
         }
-        !d.t.in_mult_group_of(&d.hat_N) || !d.s.in_mult_group_of(&d.hat_N)
-    });
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_ring_pedersen_parameters(blame).into());
-    }
+        let N_minus_one = &d.hat_N - 1;
+        if !d.t.in_mult_group_of(&d.hat_N)
+            || !d.s.in_mult_group_of(&d.hat_N)
+            // s,t != ±1 mod hat_N
+            || d.t.is_one()
+            || d.s.is_one()
+            || d.t == N_minus_one
+            || d.s == N_minus_one
+        {
+            return Err(());
+        }
+        Ok(())
+    })
+    .map_err(ProtocolAborted::InvalidRingPedersenParameters)?;
     tracer.stage("Construct aux info");
     let mut pedersen_params = decommitments
         .iter()
@@ -359,17 +370,15 @@ where
     }
 
     tracer.stage("Validate П_prm (ψˆ_i)");
-    let blame = utils::collect_simple_blame(&decommitments, |j, d| {
-        π_prm::verify::<{ crate::security_level::M }, D>(
+    utils::collect_simple_blame(&decommitments, |j, d| {
+        π_prm::verify::<L::Digest>(
+            &security.pi_prm,
             &unambiguous::ProofPrm { sid, prover: j },
             &aux.pedersen_params[usize::from(j)],
             &d.params_proof,
         )
-        .is_err()
-    });
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_prm_proof(blame).into());
-    }
+    })
+    .map_err(ProtocolAborted::InvalidPrmProof)?;
 
     tracer.stage("Add together shared random bytes");
     // rho in paper, collective random bytes
@@ -380,7 +389,8 @@ where
 
     // common data for messages
     tracer.stage("Compute П_mod (ψ_i)");
-    let psi = π_mod::non_interactive::prove::<{ crate::security_level::M }, D>(
+    let psi = π_mod::non_interactive::prove::<L::Digest>(
+        &security.pi_mod,
         &unambiguous::ProofMod {
             sid,
             rho: rho_bytes.as_ref(),
@@ -395,11 +405,7 @@ where
         &mut rng,
     )
     .map_err(Bug::PiMod)?;
-    tracer.stage("Assemble security params for П_fac (ψ_i)");
-    let π_fac_security = π_fac::SecurityParams {
-        l: L::ELL,
-        epsilon: L::EPSILON,
-    };
+    tracer.stage("Compute sqrt N");
     let n_sqrt = N.sqrt_ref().ok_or(Bug::NegativeModulus)?;
 
     // message to each party
@@ -407,7 +413,7 @@ where
         tracer.send_msg();
 
         tracer.stage("Compute П_fac (ψ'_i,j)");
-        let psi_prime = π_fac::non_interactive::prove::<D>(
+        let psi_prime = π_fac::non_interactive::prove::<L::Digest>(
             &unambiguous::ProofFac {
                 sid,
                 rho: rho_bytes.as_ref(),
@@ -422,7 +428,7 @@ where
                 p: &aux.p,
                 q: &aux.q,
             },
-            &π_fac_security,
+            &security.pi_fac,
             &mut rng,
         )
         .map_err(Bug::PiFac)?;
@@ -455,11 +461,12 @@ where
 
     tracer.stage("Validate ψ_j (П_mod)");
     // verify mod proofs
-    let blame = collect_blame(
+    utils::collect_blame(
         &decommitments,
         &shares_msg_b,
         |j, decommitment, proof_msg| {
-            π_mod::non_interactive::verify::<{ crate::security_level::M }, D>(
+            π_mod::non_interactive::verify::<L::Digest>(
+                &security.pi_mod,
                 &unambiguous::ProofMod {
                     sid,
                     rho: rho_bytes.as_ref(),
@@ -467,28 +474,23 @@ where
                 },
                 π_mod::Data { n: &decommitment.N },
                 &proof_msg.mod_proof,
-                rng,
             )
-            .is_err()
         },
-    );
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_mod_proof(blame).into());
-    }
+    )
+    .map_err(ProtocolAborted::InvalidModProof)?;
 
     tracer.stage("Validate ψ'_j,i (П_fac)");
-
     // verify fac proofs
     let phi_common_aux: π_fac::Aux = (&aux.pedersen_params[usize::from(i)]).into();
-    let blame = collect_blame(
+    utils::collect_blame(
         &decommitments,
         &shares_msg_b,
         |j, decommitment, proof_msg| {
             let n_root = match decommitment.N.sqrt_ref() {
                 Some(root) => root,
-                None => return true,
+                None => return Err(()),
             };
-            π_fac::non_interactive::verify::<D>(
+            π_fac::non_interactive::verify::<L::Digest>(
                 &unambiguous::ProofFac {
                     sid,
                     rho: rho_bytes.as_ref(),
@@ -499,15 +501,13 @@ where
                     n: &decommitment.N,
                     n_root: &n_root,
                 },
-                &π_fac_security,
+                &security.pi_fac,
                 &proof_msg.fac_proof,
             )
-            .is_err()
+            .map_err(|_| ())
         },
-    );
-    if !blame.is_empty() {
-        return Err(ProtocolAborted::invalid_fac_proof(blame).into());
-    }
+    )
+    .map_err(ProtocolAborted::InvalidFacProof)?;
 
     // verifications passed, compute final key shares
 

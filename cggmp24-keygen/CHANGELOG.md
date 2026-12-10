@@ -1,9 +1,26 @@
 # CGGMP24 releases
 
 ## v0.7.0
+
+First stable release of `cggmp24-keygen`. It supersedes `cggmp21-keygen v0.5` and the
+`v0.7.0-alpha.*` pre-releases. Changes below are relative to `cggmp21-keygen v0.5`.
+
 * Update key generation protocol to follow the latest CGGMP24 paper revision.
 * Add support of `secp384r1` curve [#173]
+* Validate protocol inputs: $n \ge 2$, $i < n$, $2 \le t \le n$. Invalid inputs return `KeygenError`
+  instead of causing a panic.
+* BREAKING: introduce ciphersuites (`cggmp24_keygen::suite`) that bind together curve, hash
+  function, security level and HD derivation algorithm. `security_level` module is replaced by
+  `suite`. `keygen::<S: Suite>(eid, i, n)` takes a ciphersuite instead of a curve;
+  `KeygenBuilder<'a, S>`, `ThresholdKeygenBuilder<'a, S>`, `GenericKeygenBuilder<'a, S, M>`,
+  `msg::{threshold, non_threshold}::Msg<S>` are generic over a ciphersuite.
+  `set_digest` and `set_security_level` builder methods are removed.
+* BREAKING: ciphersuites `Secp256k1`, `Secp256r1`, `Secp384r1`, `Stark` are enabled via
+  `suite-secp256k1`, `suite-secp256r1`, `suite-secp384r1`, `suite-stark` (or `all-suites`)
+  features. `sha2` dependency is optional and is enabled by these features.
+* `KeygenError` is boxed internally to reduce its size on stack
 * Update `generic-ec` dep to `v0.5` [#173]
+* Update `key-share` dep to `v0.7.1`
 
 [#173]: https://github.com/LFDT-Lockness/cggmp21/pull/173
 

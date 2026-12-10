@@ -134,6 +134,7 @@ if $\ell$ is even, and
 $\pm \ell=\{-(\ell-1)/2, \dots, 0, \dots, (\ell-1)/2\}$
 if $\ell$ is odd.
 Let $\Byte = [256] = \{0, 1, \dots, 255\}$, i.e. $\Byte$ is all possible values of a byte, so $\Byte^*$ denotes a space of all bytestrings of any size, and $\Byte^n$ denotes a space of all bytestrings of length $n$. 
+$H : \Byte^* \to \Byte^\text{size}$ is a cryptographic hash function that takes bytestring of any size and outputs a bytestring of fixed size; it is chosen to be consistent with the target security level.
 We write $x \gets X$ to denote sampling a uniform element $x$ from a set~$X$.
 %, and $x \stackrel{s}{\gets} X$ to denote the process of deterministically mapping a seed $s$ to an element of $X$ that is computationally indistinguishable from uniform (assuming $s$ is uniform and unknown).
 
@@ -403,17 +404,39 @@ Encoding function should satisfy these properties:
 \label{sec:hash-to-scalar}
 
 We use a hash-to-scalar function
-$$\hashtoscalar : \Byte^* \to \Z_q$$
+$$\hashtoscalar : \Byte^* \to \Z_q \setminus \{0\}$$
 that maps an encoded bytestring to a scalar uniformly distributed in~$\Z_q$.
 It is a secure hash function whose output is mapped into the scalar field (rather than left as a bytestring).
 
 To derive a scalar from protocol inputs with domain separation, we first encode the inputs and then apply hash-to-scalar:
-$$\hashtoscalar\bigl(\Encode[tag](x_1, \dots, x_n)\bigr) \in \Z_q.$$
+$$\hashtoscalar\bigl(\Encode[tag](x_1, \dots, x_n)\bigr) \in \Z_q \setminus \{0\}.$$
 Each tag in~$\Encode[tag](\cdots)$ ensures separation from other uses of~$\hashtoscalar$ and from~$\challengeni{\cdot}$ challenges used in zero-knowledge proofs.
 
 
 \section{Zero-Knowledge Proofs}
 In this section we describe the various zero-knowledge proofs that are used as sub-routines in the protocol. In each case we first describe an interactive version of the proof; we then describe how we implement a non-interactive version of the proof using the Fiat-Shamir transform.
+
+\subsection{Upper bounds on proof values}
+Most of zero-knowledge proofs defined in the paper do not enforce upper limit on inputs received from untrusted party. For instance, in $\proof{aff\mbox{-}g}$ provers sends $z_3 = \gamma + e m$ (along with other integers) to the verifier. It doesn't belong to any well-known groups (e.g. $\Z_q$ or $\Z^*_N$), yet, in order to verify the proof, the verifier puts that value as an exponent (to check that $s_j^{z_1} t_j^{z_3} \? = E \cdot S^e \bmod \hat N_j$). Malicious prover could send a large number that would cause an honest verifier to spend too much time on computing $t_j^{z_3} \bmod \hat N_j$.
+
+However, we do know that an honest prover computes this value as $z_3 = \gamma + e m$, and we know that $\gamma \in \pm 2^{\ell + \varepsilon} \cdot \hat N_j, e \in \pm q,$ and $m \in \pm 2^\ell \cdot \hat N_j$. Moreover, for any integers $A, B \in \Z \times \Z$, these hold:
+
+$$\begin{aligned}
+    \log_2(A + B) &\le 1 + \max(\log_2 A, \log_2 B) \\
+    \log_2(A \cdot B) &\le \log_2 A + \log_2 B
+\end{aligned}$$
+
+We also know relations between security parameters, such as: $\log_2 q \le \ell < \varepsilon < \ell', \ell' + \varepsilon < \log_2 \hat N$, etc. So we can derive the upper bound on $z_3$:
+
+$$\begin{aligned}
+    \log_2 z_3 & = \log_2 (\gamma + e m) \\
+               & \le 1 + \max(\ell + \varepsilon + \log_2 \hat N_j, \log_2 q + \ell + \log \hat N_j) \\
+               & = \ell + \varepsilon + \log_2 \hat N_j + 1
+\end{aligned}$$
+
+Therefore we check that $z_3 \? \in \pm 2^{\ell + \varepsilon + 1} \cdot \hat N_j$ before performing expensive exponentiation on that integer.
+
+We have derived an upper bound for every untrusted input in the proofs verification using described method.
 
 \subsection{Implementation guidelines}
 ZK proofs are defined as set of functions, for each function we explicitly define:
@@ -543,8 +566,11 @@ In all the cases where this proof is used in the protocol, the prover knows the 
 \State $S \? \in \Z^*_{N_j}$
 \State $A \? \in \Z^*_{N_i^2}$
 \State $C \? \in \Z^*_{N_j}$
+% check on z_1 is as defined in the paper, it's required for soundness
 \State $z_1 \? \in \pm 2^{\ell + \varepsilon}$.
+% paper doesn't enforce upper bound on z_3, we derived in manually
 \State $z_3 \? \in \pm (N_j \cdot 2^{\ell + \varepsilon + 1})$
+% note: z_2 upper bound is implicitly validated in \enc(..) call
 \State $A \oplus (e \odot K) \? = \enc_{N_i}(z_1; z_2) \bmod N_i^2$
 \State $s_j^{z_1} t_j^{z_3} \? = C \cdot S^e \bmod N_j$ \Comment{\parbox[t]{.6\linewidth}{use precomputed multiexp table to compute left part of equation}}
 \end{algorithmic}
@@ -740,6 +766,14 @@ Proof guarantees: $x \in \pm 2^{\ell + \varepsilon}$ and $y \in \pm 2^{\ell' + \
 \State $S \? \in \Z^*_{\hat N_j}$
 \State $F \? \in \Z^*_{\hat N_j}$
 \State $T \? \in \Z^*_{\hat N_j}$
+\Statex Verify proof bounds
+% z_1 and z_2 bounds are actually specified in the paper and have to be like this for soundness
+\State $z_1 \? \in \pm 2^{\ell + \varepsilon}$
+\State $z_2 \? \in \pm 2^{\ell' + \varepsilon}$
+% other inputs are not bounded by the paper, we derived bounds manually
+\State $z_3 \? \in \pm 2^{\ell + \varepsilon + 1} \cdot \hat N_j$
+\State $z_4 \? \in \pm 2^{\ell + \varepsilon + 1} \cdot \hat N_j$
+% note: w, w_y are implicitly validated in \enc(..) call
 \Statex Verify statement:
 \State $A \oplus (e \odot D) \? = (z_1 \odot C) \oplus \enc^\crt_{\sk_j}(z_2; w)\bmod N_j^2$
 \State $z_1 \cdot G \? = B_x + e \cdot X$
@@ -748,8 +782,6 @@ Proof guarantees: $x \in \pm 2^{\ell + \varepsilon}$ and $y \in \pm 2^{\ell' + \
     \Comment{\parbox[t]{.5\linewidth}{left part is computed via pregenerated fixed-base mulitexp table}}
 \State $s_j^{z_2} t_j^{z_4} \? = F \cdot T^e \bmod \hat N_j$
     \Comment{\parbox[t]{.5\linewidth}{right part is computed via CRT exponentiation}}
-\State $z_1 \? \in \pm 2^{\ell + \varepsilon}$
-\State $z_2 \? \in \pm 2^{\ell' + \varepsilon}$
 \end{algorithmic}
 \end{inlineAlgorithm}
 
@@ -1262,6 +1294,13 @@ Proof guarantees that each $p, q > 2^\ell$ (assuming $2^{2 \ell + \varepsilon} \
 \State $A \? \in \Z^*_{N_j}$
 \State $B \? \in \Z^*_{N_j}$
 \State $T \? \in \Z^*_{N_j}$
+% z_1, z_2 bounds as defined in the paper, needed for soundness
+\State $z_1 \? \in \pm \; 2^{\ell + \varepsilon} \cdot \sqrt{N_i}$ 
+\State $z_2 \? \in \pm \; 2^{\ell + \varepsilon} \cdot \sqrt{N_i}$
+% w_1, w_2, v bounds are not specified in the paper, we derived them manually
+\State $w_1 \? \in \pm 2^{\ell + \varepsilon + 1} \cdot N_j$
+\State $w_2 \? \in \pm 2^{\ell + \varepsilon + 1} \cdot N_j$
+\State $v \? \in \pm 2^{\ell + \varepsilon + 1} \cdot N_i \cdot N_j$
 
 \Statex Verify statement:
 \State $N_i \? > 2^{4 \ell}$
@@ -1269,8 +1308,6 @@ Proof guarantees that each $p, q > 2^\ell$ (assuming $2^{2 \ell + \varepsilon} \
 \State $s_j^{z_2} t_j^{w_2} \? = B \cdot Q^e \bmod N_j \? \in \Z^*_{N_j}$
     \Comment{\parbox[t]{.5\linewidth}{This and previous expressions involve fixed-base multiexp}}
 \State $Q^{z_1} t_j^{v} \? = T \cdot s_j^{N_i \cdot e} \bmod N_j \? \in \Z^*_{N_j}$ 
-\State $z_1 \? \in \pm \; 2^{\ell + \varepsilon} \cdot \sqrt{N_i}$ 
-\State $z_2 \? \in \pm \; 2^{\ell + \varepsilon} \cdot \sqrt{N_i}$
 \end{algorithmic}
 \end{inlineAlgorithm}
 
@@ -1623,13 +1660,18 @@ Proof guarantees that $x \in \pm 2^{\ell + \varepsilon}$
 \State $S \? \in \Z^*_{N_j}$
 \State $T \? \in \Z^*_{N_j}$
 \State $D \? \in \Z^*_{N_0^2}$
+% z_1 bounds are as defined in the paper, they are needed for soundness
+\State $z_1 \? \in \pm 2^{\ell + \varepsilon}$
+% z_2, z_3 bounds are not in the paper:
+% - z_2 bounds are implicitly enforced by \enc(..) call
+% - z_3 bounds are derived manually
+\State $z_3 \? \in \pm 2^{\ell + \varepsilon + 1} \cdot N_j$
 \Statex Verify statement:
 \State $\enc_{N_0}(z_1, z_2) \? = D \oplus e \odot C$
 \State $w \cdot A + z_1 \cdot G \? = Y + e \cdot X$
 \State $w \cdot G \? = Z + e \cdot B$
 \State $s^{z_1} t^{z_3} \? = T \cdot S^e \bmod N_j$
     \Comment{left part is computed via fixed-base multiexp}
-\State $z_1 \? \in \pm 2^{\ell + \varepsilon}$
 \end{algorithmic}
 \end{inlineAlgorithm}
 
@@ -1801,7 +1843,7 @@ This protocol is run to generate auxiliary information for each signer in a clus
                 (\Z, \Z, \Z, \Bit^\kappa, \Bit^\kappa)$
             \State Assert $V_j \? =
                 H(\Encode[hash\_com](\sid, j, N_j, \hat N_j, s_j, t_j, \hat{\psi}_j, \rho_j, u_j))$
-            \State Assert that $N_j, \hat N_j$ are at least $n_\rsa$ bits in length
+            \State Assert that $N_j, \hat N_j$ are odd positive integers of $n_\rsa$ or $n_\rsa + 1$ bits in length
             \State Assert $\verifyni{prm}^L(\Encode(\sid, j), \hat N_j, s_j, t_j, \hat{\psi}_j)$
         \EndFor
         \State Compute $\rho=\bigoplus_j \rho_j$
@@ -2216,18 +2258,17 @@ The signing protocol has two parts: one that takes the output from the presignat
 
 \item
 \begin{inlineAlgorithm}
-\algoName{$\fn{issue\_partial\_signature}((\Gamma, \tilde k_i, \tilde \chi_i), m, \var{shift}) \to (r, \sigma_i)$}
+\algoName{$\fn{issue\_partial\_signature}((\Gamma, \tilde k_i, \tilde \chi_i), m) \to (r, \sigma_i)$}
 \algoInputsList{
     \item presignature $(\Gamma, \tilde k_i, \tilde \chi_i) \in (\E, \Z_q, \Z_q)$,
     \item a hashed message $m \in \Z_q$,
-    \item if HD wallets support is enabled, additive $\var{shift} \in \Z_q$ ($\var{shift} = 0$ disables HD derivation)
 }
 \algoOutputs{partial signature $(r, \sigma_i) \in (\Z_q, \Z_q)$}
 \begin{algorithmic}[1]
-\If{HD-wallets support enabled}
-    \State Set $\tilde \chi_i := \tilde \chi_i + \tilde k_i \cdot \var{shift} \bmod q$
-\EndIf
-\State Set $r = \affineX{\Gamma}$ and $\sigma_i = \tilde k_i m + r \tilde \chi_i \bmod q$
+\State Erase presignature $(\Gamma, \tilde k_i, \tilde \chi_i)$: it must be no longer accessible
+       outside of this function call.
+\State Set $\mu \in \Z_q \setminus \{0\} = \hashtoscalar(\Encode[\text{rerandomize}](\Gamma, m))$ and $\tilde \Gamma = \mu \cdot \Gamma$
+\State Set $r = \affineX{\tilde \Gamma}$ and $\sigma_i = \mu^{-1} (\tilde k_i m + r \tilde \chi_i) \bmod q$
 \State \Return $(r, \sigma_i)$
 \end{algorithmic}
 \end{inlineAlgorithm}
@@ -2246,8 +2287,9 @@ The signing protocol has two parts: one that takes the output from the presignat
 }
 \algoOutputs{signature $(r, \sigma) \in (\Z_q, \Z_q)$}
 \begin{algorithmic}[1]
-\State Set $r := \affineX{\Gamma}$
-\State Verify that $\sigma_j \Gamma \? = m \tilde \Delta_j + r \tilde S_j$ for all $j \in [n]$
+\State Set $\mu \in \Z_q \setminus \{0\} = \hashtoscalar(\Encode[\text{rerandomize}](\Gamma, m))$ and $\tilde \Gamma = \mu \cdot \Gamma$
+\State Set $r := \affineX{\tilde \Gamma}$
+\State Verify that $\sigma_j \tilde \Gamma \? = m \tilde \Delta_j + r \tilde S_j$ for all $j \in [n]$
 \State Let $\sigma = \sum_j \sigma_j \bmod q$
 \State \Return $(r, \sigma)$
 \end{algorithmic}

@@ -1,5 +1,9 @@
 use anyhow::{Context, Result};
-use cggmp24::{backend::Integer, key_share::Validate as _, security_level::SecurityLevel};
+use cggmp24::{
+    backend::Integer,
+    key_share::Validate as _,
+    suite::{SecurityLevel, Suite},
+};
 use generic_ec::Curve;
 use rand::RngCore;
 use serde_json::Value;
@@ -120,11 +124,11 @@ pub struct PrecomputedKeyShares {
 
     #[serde(skip)]
     aux_128bits: std::sync::OnceLock<
-        Vec<cggmp24::key_share::DirtyAuxInfo<cggmp24::security_level::SecurityLevel128>>,
+        Vec<cggmp24::key_share::DirtyAuxInfo<cggmp24::suite::SecurityLevel128>>,
     >,
     #[serde(skip)]
     aux_192bits: std::sync::OnceLock<
-        Vec<cggmp24::key_share::DirtyAuxInfo<cggmp24::security_level::SecurityLevel192>>,
+        Vec<cggmp24::key_share::DirtyAuxInfo<cggmp24::suite::SecurityLevel192>>,
     >,
 }
 
@@ -147,26 +151,25 @@ struct PrecomputedAux {
 }
 
 impl PrecomputedKeyShares {
-    pub fn get_shares<E>(
+    pub fn get_shares<S: Suite>(
         &self,
         t: Option<u16>,
         n: u16,
         hd_enabled: bool,
-    ) -> Vec<cggmp24::key_share::KeyShare<E, E::SecurityLevel>>
+    ) -> Vec<cggmp24::key_share::KeyShare<S>>
     where
-        E: Curve + CurveParams,
-        Self: HasAuxOfLevel<E::SecurityLevel>,
+        PrecomputedKeyShares: HasAuxOfLevel<S::SecurityLevel>,
     {
         #[cfg(not(feature = "hd-wallet"))]
         assert!(!hd_enabled);
 
         let core = self
             .shares
-            .get(&Self::key::<E>(t, n))
+            .get(&Self::key::<S::Curve>(t, n))
             .expect("key shares not found");
-        let core: PrecomputedCoreShares<E> = serde_json::from_value(core.clone()).unwrap();
+        let core: PrecomputedCoreShares<S::Curve> = serde_json::from_value(core.clone()).unwrap();
 
-        let public_shares: Vec<generic_ec::NonZero<generic_ec::Point<E>>> = core
+        let public_shares: Vec<generic_ec::NonZero<generic_ec::Point<S::Curve>>> = core
             .shares
             .iter()
             .map(|s| s * generic_ec::Point::generator())
@@ -174,7 +177,7 @@ impl PrecomputedKeyShares {
 
         let vss = match t {
             None => None,
-            Some(t) => Some(cggmp24::key_share::VssSetup::<E> {
+            Some(t) => Some(cggmp24::key_share::VssSetup::<S::Curve> {
                 min_signers: t,
                 I: (1u16..=n)
                     .map(|i| generic_ec::NonZero::from_scalar(generic_ec::Scalar::from(i)).unwrap())
@@ -226,7 +229,7 @@ impl PrecomputedKeyShares {
         aux_key: &'static str,
     ) -> &'l [cggmp24::key_share::DirtyAuxInfo<L>]
     where
-        L: cggmp24::security_level::SecurityLevel,
+        L: SecurityLevel,
     {
         lock.get_or_init(|| {
             let aux = aux.get(aux_key).expect("no primes of appropriate size");
@@ -242,15 +245,7 @@ impl PrecomputedKeyShares {
                         crt: None,
                     };
                     params.precompute_crt(&aux.hat_p, &aux.hat_q).unwrap();
-                    // A 192-bit table covers ~9k-bit exponents modulo an ~8k-bit N, for every
-                    // cached party. That precomputation dominates the suite. Without a table,
-                    // proofs use naive exponentiation. A 128-bit table built for a 192-bit
-                    // proof is rejected in debug (`BadExponent`).
-                    if L::RSA_PRIME_BITLEN
-                        == cggmp24::security_level::SecurityLevel128::RSA_PRIME_BITLEN
-                    {
-                        params.precompute_multiexp_table::<L>().unwrap();
-                    }
+                    params.precompute_multiexp_table::<L>().unwrap();
                     params
                 })
                 .collect::<Vec<_>>();
@@ -271,7 +266,7 @@ impl PrecomputedKeyShares {
 
     pub fn precompute_aux<L>(&mut self, rng: &mut (impl rand::RngCore + rand::CryptoRng), n: usize)
     where
-        L: cggmp24::security_level::SecurityLevel,
+        L: SecurityLevel,
     {
         let primes = (0..n)
             .map(|_| {
@@ -343,20 +338,16 @@ impl PrecomputedKeyShares {
     }
 }
 
-pub trait HasAuxOfLevel<L: cggmp24::security_level::SecurityLevel> {
+pub trait HasAuxOfLevel<L: SecurityLevel> {
     fn get_aux(&self) -> &[cggmp24::key_share::DirtyAuxInfo<L>];
 }
-impl HasAuxOfLevel<cggmp24::security_level::SecurityLevel128> for PrecomputedKeyShares {
-    fn get_aux(
-        &self,
-    ) -> &[cggmp24::key_share::DirtyAuxInfo<cggmp24::security_level::SecurityLevel128>] {
+impl HasAuxOfLevel<cggmp24::suite::SecurityLevel128> for PrecomputedKeyShares {
+    fn get_aux(&self) -> &[cggmp24::key_share::DirtyAuxInfo<cggmp24::suite::SecurityLevel128>] {
         Self::get_aux_inner(&self.aux_128bits, &self.aux, "128")
     }
 }
-impl HasAuxOfLevel<cggmp24::security_level::SecurityLevel192> for PrecomputedKeyShares {
-    fn get_aux(
-        &self,
-    ) -> &[cggmp24::key_share::DirtyAuxInfo<cggmp24::security_level::SecurityLevel192>] {
+impl HasAuxOfLevel<cggmp24::suite::SecurityLevel192> for PrecomputedKeyShares {
+    fn get_aux(&self) -> &[cggmp24::key_share::DirtyAuxInfo<cggmp24::suite::SecurityLevel192>] {
         Self::get_aux_inner(&self.aux_192bits, &self.aux, "192")
     }
 }
@@ -377,7 +368,7 @@ impl PregeneratedPrimes {
     /// Iterate over numbers, producing pregenerated pairs for key refresh
     pub fn iter<L>(&self) -> impl Iterator<Item = cggmp24::key_refresh::PregeneratedPrimes<L>> + '_
     where
-        L: cggmp24::security_level::SecurityLevel,
+        L: cggmp24::suite::SecurityLevel,
     {
         match L::RSA_PRIME_BITLEN {
             1536 => Self::iter_inner::<L>(&self.primes_1536bits),
@@ -392,7 +383,7 @@ impl PregeneratedPrimes {
         primes: &[Integer],
     ) -> impl Iterator<Item = cggmp24::key_refresh::PregeneratedPrimes<L>> + '_
     where
-        L: cggmp24::security_level::SecurityLevel,
+        L: SecurityLevel,
     {
         primes.chunks(4).map(|primes| {
             let primes = [
@@ -430,7 +421,7 @@ impl PregeneratedPrimes {
 /// Only to be used in the tests.
 pub fn generate_blum_prime(rng: &mut impl rand::RngCore, bits_size: u32) -> Integer {
     loop {
-        let n: Integer = Integer::generate_prime(rng, bits_size);
+        let n: Integer = Integer::generate_prime(rng, bits_size).unwrap();
         if n.mod_u(4) == 3 {
             break n;
         }
@@ -438,7 +429,7 @@ pub fn generate_blum_prime(rng: &mut impl rand::RngCore, bits_size: u32) -> Inte
 }
 
 pub fn convert_stark_scalar(
-    x: &generic_ec::Scalar<cggmp24::supported_curves::Stark>,
+    x: &generic_ec::Scalar<generic_ec::curves::Stark>,
 ) -> anyhow::Result<starknet_crypto::FieldElement> {
     let bytes = x.to_be_bytes();
     debug_assert_eq!(bytes.len(), 32);
@@ -464,72 +455,6 @@ pub fn random_derivation_path(rng: &mut impl rand::RngCore) -> Vec<u32> {
         .collect::<Vec<_>>()
 }
 
-/// Parameters per each curve that are needed in tests
-pub trait CurveParams: Curve {
-    /// External verifier for signatures on this curve
-    type ExVerifier: external_verifier::ExternalVerifier<Self>;
-    /// Security level appropriate to the curve
-    type SecurityLevel: cggmp24::security_level::SecurityLevel;
-
-    /// Hash function that should be used with this curve
-    ///
-    /// Note that we need digest output to be Unpin for protocol messages to be Unpin. It's not easy
-    /// to express that requirement in traits, we do that by introducing two dummy associated types:
-    /// [`CurveParams::DigestOutSize`] and [`CurveParams::DigestOutArray`]
-    type Digest: digest::Digest<OutputSize = Self::DigestOutSize> + Clone + 'static;
-    /// Dummy associated type to express that digest output must be `Unpin`
-    ///
-    /// Implementation should always write:
-    /// ```rust,ignore
-    /// type DigestOutSize = <Self::Digest as digest::OutputSizeUser>::OutputSize;
-    /// ```
-    type DigestOutSize: digest::generic_array::ArrayLength<u8, ArrayType = Self::DigestOutArray>;
-    /// Dummy associated type to express that digest output must be `Unpin`
-    ///
-    /// Implementation should always write:
-    /// ```rust,ignore
-    /// type DigestOutArray =
-    ///     <Self::DigestOutSize as digest::generic_array::ArrayLength<u8>>::ArrayType;
-    /// ```
-    type DigestOutArray: Unpin;
-}
-
-impl CurveParams for cggmp24::supported_curves::Secp256k1 {
-    type ExVerifier = external_verifier::blockchains::Bitcoin;
-    type SecurityLevel = cggmp24::security_level::SecurityLevel128;
-    type Digest = sha2::Sha256;
-    type DigestOutSize = <Self::Digest as digest::OutputSizeUser>::OutputSize;
-    type DigestOutArray =
-        <Self::DigestOutSize as digest::generic_array::ArrayLength<u8>>::ArrayType;
-}
-
-impl CurveParams for cggmp24::supported_curves::Secp256r1 {
-    type ExVerifier = external_verifier::Noop;
-    type SecurityLevel = cggmp24::security_level::SecurityLevel128;
-    type Digest = sha2::Sha256;
-    type DigestOutSize = <Self::Digest as digest::OutputSizeUser>::OutputSize;
-    type DigestOutArray =
-        <Self::DigestOutSize as digest::generic_array::ArrayLength<u8>>::ArrayType;
-}
-
-impl CurveParams for cggmp24::supported_curves::Secp384r1 {
-    type ExVerifier = external_verifier::Noop;
-    type SecurityLevel = cggmp24::security_level::SecurityLevel192;
-    type Digest = sha2::Sha384;
-    type DigestOutSize = <Self::Digest as digest::OutputSizeUser>::OutputSize;
-    type DigestOutArray =
-        <Self::DigestOutSize as digest::generic_array::ArrayLength<u8>>::ArrayType;
-}
-
-impl CurveParams for cggmp24::supported_curves::Stark {
-    type ExVerifier = external_verifier::blockchains::StarkNet;
-    type SecurityLevel = cggmp24::security_level::SecurityLevel128;
-    type Digest = sha2::Sha256;
-    type DigestOutSize = <Self::Digest as digest::OutputSizeUser>::OutputSize;
-    type DigestOutArray =
-        <Self::DigestOutSize as digest::generic_array::ArrayLength<u8>>::ArrayType;
-}
-
 /// Trait used by the tests to enable/disable HD wallets
 ///
 /// Motivation for this trait is to have one test function that tests the code (keygen or signing)
@@ -539,7 +464,7 @@ impl CurveParams for cggmp24::supported_curves::Stark {
 /// Two structs implement this trait:
 /// - [`HdDisabled`] that does no HD. All trait methods are no-op.
 /// - [`HdEnabled<Algo>`](HdEnabled) that does HD derivation with `Algo`.
-pub trait OptionalHd<E: Curve>: Clone {
+pub trait OptionalHd<S: Suite>: Clone {
     /// Indicates whether HD derivation is enabled
     const ENABLED: bool;
 
@@ -547,62 +472,52 @@ pub trait OptionalHd<E: Curve>: Clone {
     fn generate_derivation_path(rng: &mut impl RngCore) -> Self;
 
     /// Applies derivation path (if enabled) to the signing builder
-    fn apply<'r, L, D>(
+    fn apply<'r>(
         &self,
-        builder: cggmp24::signing::SigningBuilder<'r, E, L, D>,
-    ) -> cggmp24::signing::SigningBuilder<'r, E, L, D>
-    where
-        generic_ec::NonZero<generic_ec::Point<E>>: generic_ec::coords::AlwaysHasAffineX<E>,
-        L: cggmp24::security_level::SecurityLevel,
-        D: digest::Digest + Clone + 'static;
+        builder: cggmp24::signing::SigningBuilder<'r, S>,
+    ) -> cggmp24::signing::SigningBuilder<'r, S>;
 
     /// Uses derivation path to derive a child public key
     ///
     /// If HD is disabled, this function returns the public key as is.
     fn derive_child_pk(
         &self,
-        share: &cggmp24::key_share::DirtyIncompleteKeyShare<E>,
-    ) -> generic_ec::NonZero<generic_ec::Point<E>>;
+        share: &cggmp24::key_share::DirtyIncompleteKeyShare<S::Curve>,
+    ) -> generic_ec::NonZero<generic_ec::Point<S::Curve>>;
 }
 
 #[derive(Clone)]
 pub struct HdDisabled;
-impl<E: Curve> OptionalHd<E> for HdDisabled {
+impl<S: Suite> OptionalHd<S> for HdDisabled {
     const ENABLED: bool = false;
     fn generate_derivation_path(_rng: &mut impl RngCore) -> Self {
         Self
     }
 
-    fn apply<'r, L, D>(
+    fn apply<'r>(
         &self,
-        builder: cggmp24::signing::SigningBuilder<'r, E, L, D>,
-    ) -> cggmp24::signing::SigningBuilder<'r, E, L, D>
-    where
-        generic_ec::NonZero<generic_ec::Point<E>>: generic_ec::coords::AlwaysHasAffineX<E>,
-        L: cggmp24::security_level::SecurityLevel,
-        D: digest::Digest + Clone + 'static,
-    {
+        builder: cggmp24::signing::SigningBuilder<'r, S>,
+    ) -> cggmp24::signing::SigningBuilder<'r, S> {
         builder
     }
 
     fn derive_child_pk(
         &self,
-        share: &cggmp24::key_share::DirtyIncompleteKeyShare<E>,
-    ) -> generic_ec::NonZero<generic_ec::Point<E>> {
+        share: &cggmp24::key_share::DirtyIncompleteKeyShare<S::Curve>,
+    ) -> generic_ec::NonZero<generic_ec::Point<S::Curve>> {
         share.shared_public_key
     }
 }
 
 #[cfg(feature = "hd-wallet")]
-pub struct HdEnabled<Algo> {
+#[derive(Clone)]
+pub struct HdEnabled {
     path: Vec<hd_wallet::NonHardenedIndex>,
-    _algo: core::marker::PhantomData<Algo>,
 }
 #[cfg(feature = "hd-wallet")]
-impl<E, Algo> OptionalHd<E> for HdEnabled<Algo>
+impl<S> OptionalHd<S> for HdEnabled
 where
-    E: Curve,
-    Algo: hd_wallet::DeriveShift<E>,
+    S: Suite + cggmp24::suite::SupportsHd,
 {
     const ENABLED: bool = true;
 
@@ -615,46 +530,29 @@ where
             .collect::<Result<Vec<_>, _>>()
             .expect("generated hardened index");
         eprintln!("derivation path: {path:?}");
-        Self {
-            path,
-            _algo: core::marker::PhantomData,
-        }
+        Self { path }
     }
 
-    fn apply<'r, L, D>(
+    fn apply<'r>(
         &self,
-        builder: cggmp24::signing::SigningBuilder<'r, E, L, D>,
-    ) -> cggmp24::signing::SigningBuilder<'r, E, L, D>
-    where
-        generic_ec::NonZero<generic_ec::Point<E>>: generic_ec::coords::AlwaysHasAffineX<E>,
-        L: cggmp24::security_level::SecurityLevel,
-        D: digest::Digest + Clone + 'static,
-    {
+        builder: cggmp24::signing::SigningBuilder<'r, S>,
+    ) -> cggmp24::signing::SigningBuilder<'r, S> {
         builder
-            .set_derivation_path_with_algo::<Algo, _>(self.path.iter().copied())
+            .set_derivation_path(self.path.iter().copied())
             .expect("hd is disabled for this key")
     }
 
     fn derive_child_pk(
         &self,
-        share: &cggmp24::key_share::DirtyIncompleteKeyShare<E>,
-    ) -> generic_ec::NonZero<generic_ec::Point<E>> {
+        share: &cggmp24::key_share::DirtyIncompleteKeyShare<S::Curve>,
+    ) -> generic_ec::NonZero<generic_ec::Point<S::Curve>> {
         generic_ec::NonZero::from_point(
             share
-                .derive_child_public_key::<Algo, _>(self.path.iter().copied())
+                .derive_child_public_key::<S::Hd, _>(self.path.iter().copied())
                 .expect("hd is disabled for this key")
                 .public_key,
         )
         .unwrap()
-    }
-}
-#[cfg(feature = "hd-wallet")]
-impl<Algo> Clone for HdEnabled<Algo> {
-    fn clone(&self) -> Self {
-        Self {
-            path: self.path.clone(),
-            _algo: core::marker::PhantomData,
-        }
     }
 }
 
@@ -671,10 +569,10 @@ macro_rules! test_suite {
             $(async_test: $async_test,)?
             $(test: $test,)?
             generics: {
-                secp256k1: <cggmp24::supported_curves::Secp256k1>,
-                secp256r1: <cggmp24::supported_curves::Secp256r1>,
-                secp384r1: <cggmp24::supported_curves::Secp384r1>,
-                stark: <cggmp24::supported_curves::Stark>,
+                secp256k1: <cggmp24::suite::Secp256k1>,
+                secp256r1: <cggmp24::suite::Secp256r1>,
+                secp384r1: <cggmp24::suite::Secp384r1>,
+                stark: <cggmp24::suite::Stark>,
             },
             suites: {$($suites)*}
         }
@@ -690,17 +588,17 @@ macro_rules! test_suite {
             $(async_test: $async_test,)?
             $(test: $test,)?
             generics: {
-                secp256k1: <cggmp24::supported_curves::Secp256k1, cggmp24_tests::HdDisabled>,
-                secp256r1: <cggmp24::supported_curves::Secp256r1, cggmp24_tests::HdDisabled>,
-                secp384r1: <cggmp24::supported_curves::Secp384r1, cggmp24_tests::HdDisabled>,
-                stark: <cggmp24::supported_curves::Stark, cggmp24_tests::HdDisabled>,
+                secp256k1: <cggmp24::suite::Secp256k1, cggmp24_tests::HdDisabled>,
+                secp256r1: <cggmp24::suite::Secp256r1, cggmp24_tests::HdDisabled>,
+                secp384r1: <cggmp24::suite::Secp384r1, cggmp24_tests::HdDisabled>,
+                stark: <cggmp24::suite::Stark, cggmp24_tests::HdDisabled>,
 
                 #[cfg(feature = "hd-wallet")]
-                secp256k1_hd: <cggmp24::supported_curves::Secp256k1, cggmp24_tests::HdEnabled<hd_wallet::Slip10>>,
+                secp256k1_hd: <cggmp24::suite::Secp256k1, cggmp24_tests::HdEnabled>,
                 #[cfg(feature = "hd-wallet")]
-                secp256r1_hd: <cggmp24::supported_curves::Secp256r1, cggmp24_tests::HdEnabled<hd_wallet::Slip10>>,
+                secp256r1_hd: <cggmp24::suite::Secp256r1, cggmp24_tests::HdEnabled>,
                 #[cfg(feature = "hd-wallet")]
-                stark_hd: <cggmp24::supported_curves::Stark, cggmp24_tests::HdEnabled<hd_wallet::Stark>>,
+                stark_hd: <cggmp24::suite::Stark, cggmp24_tests::HdEnabled>,
             },
             suites: {$($suites)*}
         }

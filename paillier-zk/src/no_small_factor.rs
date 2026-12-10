@@ -163,8 +163,8 @@ pub struct Proof {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NiProof {
-    commitment: Commitment,
-    proof: Proof,
+    pub commitment: Commitment,
+    pub proof: Proof,
 }
 
 /// Interactive version of the proof
@@ -257,25 +257,56 @@ pub mod interactive {
     ) -> Result<(), InvalidProof> {
         // Verify that inputs are in expected domains
         fail_if(
-            InvalidProofReason::RangeCheck(0),
+            InvalidProofReason::RangeCheck(1),
             aux.is_in_mult_group(&commitment.p),
         )?;
         fail_if(
-            InvalidProofReason::RangeCheck(1),
+            InvalidProofReason::RangeCheck(2),
             aux.is_in_mult_group(&commitment.q),
         )?;
         fail_if(
-            InvalidProofReason::RangeCheck(2),
+            InvalidProofReason::RangeCheck(3),
             aux.is_in_mult_group(&commitment.a),
         )?;
         fail_if(
-            InvalidProofReason::RangeCheck(3),
+            InvalidProofReason::RangeCheck(4),
             aux.is_in_mult_group(&commitment.b),
         )?;
         fail_if(
-            InvalidProofReason::RangeCheck(4),
+            InvalidProofReason::RangeCheck(5),
             aux.is_in_mult_group(&commitment.t),
         )?;
+        {
+            let range = (Integer::from(1) << (security.l + security.epsilon)) * data.n_root;
+            fail_if(
+                InvalidProofReason::RangeCheck(6),
+                proof.z1.is_in_half_pm(&range),
+            )?;
+            fail_if(
+                InvalidProofReason::RangeCheck(7),
+                proof.z2.is_in_half_pm(&range),
+            )?;
+        }
+        {
+            let range = (Integer::one() << (security.l + security.epsilon + 1)) * &aux.rsa_modulo;
+            fail_if(
+                InvalidProofReason::RangeCheck(8),
+                proof.w1.is_in_half_pm(&range),
+            )?;
+            fail_if(
+                InvalidProofReason::RangeCheck(9),
+                proof.w2.is_in_half_pm(&range),
+            )?;
+        }
+        fail_if(
+            InvalidProofReason::RangeCheck(10),
+            proof.v.is_in_half_pm(
+                &((Integer::one() << (security.l + security.epsilon + 1))
+                    * data.n
+                    * &aux.rsa_modulo),
+            ),
+        )?;
+
         // Verify the statement
         // range check for N_i
         {
@@ -284,15 +315,15 @@ pub mod interactive {
                 .significant_bits()
                 .try_into()
                 .map_err(|_| InvalidProofReason::Conversion)?;
-            fail_if(InvalidProofReason::RangeCheck(5), n_bits >= 4 * security.l)?;
+            fail_if(InvalidProofReason::RangeCheck(11), n_bits >= 4 * security.l)?;
         }
         {
             let lhs = aux.combine(&proof.z1, &proof.w1)?;
             let p_to_e = aux.pow_mod(&commitment.p, challenge)?;
             let rhs = (&commitment.a * p_to_e).modulo(&aux.rsa_modulo);
-            fail_if_ne(InvalidProofReason::EqualityCheck(6), &lhs, &rhs)?;
+            fail_if_ne(InvalidProofReason::EqualityCheck(12), &lhs, &rhs)?;
             fail_if(
-                InvalidProofReason::MultGroupCheck(7),
+                InvalidProofReason::MultGroupCheck(13),
                 aux.is_in_mult_group(&lhs),
             )?;
         }
@@ -300,9 +331,9 @@ pub mod interactive {
             let lhs = aux.combine(&proof.z2, &proof.w2)?;
             let q_to_e = aux.pow_mod(&commitment.q, challenge)?;
             let rhs = (&commitment.b * q_to_e).modulo(&aux.rsa_modulo);
-            fail_if_ne(InvalidProofReason::EqualityCheck(8), &lhs, &rhs)?;
+            fail_if_ne(InvalidProofReason::EqualityCheck(14), &lhs, &rhs)?;
             fail_if(
-                InvalidProofReason::MultGroupCheck(9),
+                InvalidProofReason::MultGroupCheck(15),
                 aux.is_in_mult_group(&lhs),
             )?;
         }
@@ -312,23 +343,12 @@ pub mod interactive {
             let t_to_v = aux.pow_mod(&aux.t, &proof.v)?;
             let lhs = (q_to_z1 * t_to_v).modulo(&aux.rsa_modulo);
             let rhs = (&commitment.t * aux.pow_mod(&r, challenge)?).modulo(&aux.rsa_modulo);
-            fail_if_ne(InvalidProofReason::EqualityCheck(10), &lhs, &rhs)?;
+            fail_if_ne(InvalidProofReason::EqualityCheck(16), &lhs, &rhs)?;
             fail_if(
-                InvalidProofReason::MultGroupCheck(11),
+                InvalidProofReason::MultGroupCheck(17),
                 aux.is_in_mult_group(&lhs),
             )?;
         }
-        let range = (Integer::from(1) << (security.l + security.epsilon)) * data.n_root;
-        // range check for z1
-        fail_if(
-            InvalidProofReason::RangeCheck(12),
-            proof.z1.is_in_half_pm(&range),
-        )?;
-        // range check for z2
-        fail_if(
-            InvalidProofReason::RangeCheck(13),
-            proof.z2.is_in_half_pm(&range),
-        )?;
 
         Ok(())
     }
@@ -481,7 +501,7 @@ mod test {
         let r = super::non_interactive::verify::<D>(&shared_state, &aux, data, &security, &proof)
             .expect_err("proof should not pass");
         match r.reason() {
-            InvalidProofReason::RangeCheck(12) => (),
+            InvalidProofReason::RangeCheck(6) => (),
             e => panic!("Proof should not fail with {e:?}"),
         }
     }

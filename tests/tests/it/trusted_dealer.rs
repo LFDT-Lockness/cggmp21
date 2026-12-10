@@ -1,22 +1,9 @@
-use cggmp24::{define_security_level, key_share::reconstruct_secret_key};
-use generic_ec::{Curve, NonZero, Point, Scalar, SecretScalar};
+use cggmp24::{key_share::reconstruct_secret_key, Suite};
+use generic_ec::{NonZero, Point, Scalar, SecretScalar};
 use rand::{seq::SliceRandom, Rng};
 use rand_dev::DevRng;
 
 use cggmp24::trusted_dealer;
-
-/// Dummy security level that enables fast key generation
-#[derive(Clone)]
-struct DummyLevel;
-define_security_level!(DummyLevel {
-    kappa_bits: 32,
-    rsa_prime_bitlen: 100,
-    rsa_pubkey_bitlen: 100,
-    epsilon: 64,
-    ell: 128,
-    ell_prime: 128,
-    m: 128,
-});
 
 cggmp24_tests::test_suite! {
     test: trusted_dealer_generates_correct_shares,
@@ -25,7 +12,7 @@ cggmp24_tests::test_suite! {
         test: (),
     }
 }
-fn trusted_dealer_generates_correct_shares<E: Curve>() {
+fn trusted_dealer_generates_correct_shares<S: Suite>() {
     let mut rng = DevRng::new();
     let thresholds = [None, Some(2), Some(3), Some(5), Some(7), Some(10)];
 
@@ -36,10 +23,10 @@ fn trusted_dealer_generates_correct_shares<E: Curve>() {
         {
             println!("t={t:?} n={n}");
             let sk = NonZero::<SecretScalar<_>>::random(&mut rng);
-            let shares = trusted_dealer::builder::<E, DummyLevel>(n)
+            let shares = trusted_dealer::builder::<S>(n)
                 .set_threshold(t)
                 .set_shared_secret_key(sk.clone())
-                .generate_shares(&mut rng)
+                .generate_core_shares(&mut rng)
                 .unwrap();
 
             // Choose `t` random key shares and reconstruct a secret key
@@ -52,14 +39,14 @@ fn trusted_dealer_generates_correct_shares<E: Curve>() {
             let sk_reconstructed = reconstruct_secret_key(&t_shares).unwrap();
             assert_eq!(
                 {
-                    let sk: &Scalar<E> = sk.as_ref();
+                    let sk: &Scalar<S::Curve> = sk.as_ref();
                     sk
                 },
                 sk_reconstructed.as_ref()
             );
             assert_eq!(
                 Point::generator() * &sk_reconstructed,
-                shares[0].core.shared_public_key
+                shares[0].shared_public_key
             );
 
             // Check that `reconstruct_secret_key` works well with more than `t` shares
