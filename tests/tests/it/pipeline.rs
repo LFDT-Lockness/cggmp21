@@ -131,3 +131,9 @@ where
     sig.verify(&public_key, &message_to_sign)
         .expect("signature is not valid");
 }
+
+/// secp521r1 is by far the slowest curve, so we only run a single 3-out-of-5 pipeline on it
+#[test]
+fn full_pipeline_works_secp521r1_t3n5() {
+    full_pipeline_works::<cggmp24::suite::Secp521r1, cggmp24_tests::HdDisabled>(3, 5)
+}

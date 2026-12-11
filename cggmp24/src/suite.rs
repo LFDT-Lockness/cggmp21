@@ -221,6 +221,18 @@ define_security_level!(SecurityLevel192 {
     digest: sha2::Sha384,
 });
 
+#[doc(inline)]
+pub use cggmp24_keygen::suite::SecurityLevel256;
+define_security_level!(SecurityLevel256 {
+    rsa_prime_bitlen: 15360 / 2,
+    rsa_pubkey_bitlen: 15359,
+    epsilon: Self::KAPPA_BITS as usize * 2,
+    ell: Self::KAPPA_BITS as usize,
+    ell_prime: Self::KAPPA_BITS as usize * 5,
+    m: 256,
+    digest: sha2::Sha512,
+});
+
 #[cfg(feature = "suite-secp256k1")]
 #[doc(inline)]
 pub use cggmp24_keygen::suite::Secp256k1;
@@ -244,6 +256,12 @@ define_ciphersuite!(Stark {});
 pub use cggmp24_keygen::suite::Secp384r1;
 #[cfg(feature = "suite-secp384r1")]
 define_ciphersuite!(Secp384r1 {});
+
+#[cfg(feature = "suite-secp521r1")]
+#[doc(inline)]
+pub use cggmp24_keygen::suite::Secp521r1;
+#[cfg(feature = "suite-secp521r1")]
+define_ciphersuite!(Secp521r1 {});
 
 /// Validates that the input is an odd positive integer in the range as required by the security
 /// level
