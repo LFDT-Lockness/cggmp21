@@ -134,6 +134,9 @@ where
 
 /// secp521r1 is by far the slowest curve, so we only run a single 3-out-of-5 pipeline on it
 #[test]
+// on num-bigint backend, the protocol takes hours and gets killed by CI on timeout. We exclude it
+// by default, use `--include-ignored` flag to override.
+#[cfg_attr(feature = "backend-num-bigint", ignore)]
 fn full_pipeline_works_secp521r1_t3n5() {
     full_pipeline_works::<cggmp24::suite::Secp521r1, cggmp24_tests::HdDisabled>(3, 5)
 }
