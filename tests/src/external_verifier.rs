@@ -97,3 +97,27 @@ impl ExternalVerifier for cggmp24::suite::Secp384r1 {
         Ok(())
     }
 }
+
+/// Uses rust-crypto's `p521` lib to verify the signature
+impl ExternalVerifier for cggmp24::suite::Secp521r1 {
+    fn verify(
+        public_key: &Point<Self::Curve>,
+        signature: &Signature<Self>,
+        message: &[u8],
+    ) -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use p521::ecdsa::{signature::Verifier as _, VerifyingKey};
+
+        let verifying_key = VerifyingKey::from_sec1_bytes(&public_key.to_bytes(false))?;
+        let signature = p521::ecdsa::Signature::from_slice(&{
+            let mut bytes = vec![0u8; Signature::<cggmp24::suite::Secp521r1>::serialized_len()];
+            signature.write_to_slice(&mut bytes);
+            bytes
+        })
+        .context("malformed signature")?;
+        verifying_key
+            .verify(message, &signature)
+            .context("verification failed")?;
+        Ok(())
+    }
+}

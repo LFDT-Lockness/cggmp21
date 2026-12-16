@@ -1,5 +1,10 @@
 # CGGMP24 releases
 
+## v0.7.1
+* Add `cggmp24_keygen::suite::Secp521r1` ciphersuite to generate keys on `P521` curve [#254]
+
+[#254]: https://github.com/LFDT-Lockness/cggmp21/pull/254
+
 ## v0.7.0
 
 First stable release of `cggmp24-keygen`. It supersedes `cggmp21-keygen v0.5` and the

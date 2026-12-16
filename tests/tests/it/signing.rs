@@ -210,3 +210,10 @@ where
     <S as ExternalVerifier>::verify(&public_key, &sig, &original_message_to_sign)
         .expect("external verification failed")
 }
+
+/// secp521r1 is by far the slowest curve (256 bits of security, 15360 bits Paillier keys),
+/// so we only run a single 3-out-of-5 signing on it
+#[test]
+fn signing_works_secp521r1_t3n5() {
+    signing_works::<cggmp24::suite::Secp521r1, cggmp24_tests::HdDisabled>(Some(3), 5, false)
+}

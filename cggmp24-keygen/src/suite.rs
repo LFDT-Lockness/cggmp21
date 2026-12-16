@@ -123,6 +123,18 @@ define_ciphersuite!(Secp384r1 {
     digest: sha2::Sha384,
     security_level: SecurityLevel192,
 });
+/// Ciphersuite for [`generic_ec::curves::Secp521r1`] curve
+///
+/// HD derivation is not supported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Default)]
+#[cfg(feature = "suite-secp521r1")]
+pub struct Secp521r1;
+#[cfg(feature = "suite-secp521r1")]
+define_ciphersuite!(Secp521r1 {
+    curve: generic_ec::curves::Secp521r1,
+    digest: sha2::Sha512,
+    security_level: SecurityLevel256,
+});
 /// Ciphersuite for [`generic_ec::curves::Stark`] curve that produces Starknet-compatible signatures
 ///
 /// Custom HD derivation algorithm is provided, but it does not follow any existing standard.
@@ -273,6 +285,11 @@ define_security_level!(SecurityLevel128 { kappa_bits: 256 });
 #[derive(Clone)]
 pub struct SecurityLevel192;
 define_security_level!(SecurityLevel192 { kappa_bits: 48 * 8 });
+
+/// 256-bits security level
+#[derive(Clone)]
+pub struct SecurityLevel256;
+define_security_level!(SecurityLevel256 { kappa_bits: 512 });
 
 /// Alias to [kappa bytes](SecurityLevel::KappaBytes) associated type stored within security level
 /// of the [`Suite`]

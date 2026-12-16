@@ -39,6 +39,7 @@ lazy_static = "1.4"
 secp256k1 = { version = "0.26", features = ["global-context", "bitcoin-hashes"] }
 starknet-crypto = { version = "0.6" }
 p384 = { version = "0.14", features = ["ecdsa"] }
+p521 = { version = "0.14", features = ["ecdsa"] }
 
 thiserror.workspace = true
 
