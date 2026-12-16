@@ -1,5 +1,10 @@
 # CGGMP24 releases
 
+## v0.7.1
+* Add `cggmp24::suite::Secp521r1` ciphersuite that produces `ECDSA-P521` signatures [#254]
+
+[#254]: https://github.com/LFDT-Lockness/cggmp21/pull/254
+
 ## v0.7.0
 
 First stable release of `cggmp24`. It supersedes `cggmp21 v0.6` and the `v0.7.0-alpha.*`
