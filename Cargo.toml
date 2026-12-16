@@ -55,7 +55,3 @@ generic-tests = "0.1"
 num-bigint.opt-level = 3
 num-traits.opt-level = 3
 num-integer.opt-level = 3
-
-[patch.crates-io.generic-ec]
-git = "https://github.com/LFDT-Lockness/generic-ec"
-branch = "secp521r1"

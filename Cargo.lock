@@ -319,7 +319,7 @@ checksum = "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd"
 
 [[package]]
 name = "cggmp24"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "cggmp24-keygen",
  "digest 0.10.7",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "cggmp24-keygen"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "digest 0.10.7",
  "displaydoc",
@@ -1254,7 +1254,8 @@ dependencies = [
 [[package]]
 name = "generic-ec"
 version = "0.5.3"
-source = "git+https://github.com/LFDT-Lockness/generic-ec?branch=secp521r1#9402e24dbea0b06f616f9bfeba47617d526f7863"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d53cd4d27d20459ca02dae55712610552129bb29d98b2326d41f930f8ff68cbc"
 dependencies = [
  "curve25519-dalek",
  "digest 0.10.7",
@@ -1274,7 +1275,8 @@ dependencies = [
 [[package]]
 name = "generic-ec-core"
 version = "0.3.0"
-source = "git+https://github.com/LFDT-Lockness/generic-ec?branch=secp521r1#9402e24dbea0b06f616f9bfeba47617d526f7863"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffea0573b3bdde9a0bbbf17433b19f9628942e075d723702c2f495f0a2f65268"
 dependencies = [
  "generic-array",
  "rand_core 0.6.4",
@@ -1286,7 +1288,8 @@ dependencies = [
 [[package]]
 name = "generic-ec-curves"
 version = "0.3.1"
-source = "git+https://github.com/LFDT-Lockness/generic-ec?branch=secp521r1#9402e24dbea0b06f616f9bfeba47617d526f7863"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b4132d26b81db1b3c6db4df42e34077ecba0693ae2347b89aab57bc080be59a"
 dependencies = [
  "curve25519-dalek",
  "elliptic-curve 0.13.8",
