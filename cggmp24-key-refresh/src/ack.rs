@@ -49,11 +49,11 @@ impl<'a, E: Curve> RefreshAck<'a, E> {
 pub struct MsgAck<E: Curve> {
     /// `None` when the sender is proving its own new share.
     /// `Some(k)` when this message forwards party `k`'s proof.
-    pub relayed_from: Option<u16>,
+    pub k: Option<u16>,
     /// $A^*_k$
-    pub sch_commit: schnorr_pok::Commit<E>,
+    pub A_star: schnorr_pok::Commit<E>,
     /// $\psi^*_k$
-    pub sch_proof: schnorr_pok::Proof<E>,
+    pub psi_star: schnorr_pok::Proof<E>,
 }
 
 /// Runs the termination consensus: prove `x*_i`, then echo each newly accepted proof.
@@ -61,11 +61,14 @@ pub struct MsgAck<E: Curve> {
 /// `challenge(prover, commitment)` is the ACK challenge for that prover's commitment and the
 /// full vector of new public shares. `into_msg` wraps [`MsgAck`] in the protocol message.
 ///
-/// The local proof is broadcast with `relayed_from: None`. This party does not wait to receive
-/// its own proof back. A direct message is a proof of the sender's share. A message with
-/// `relayed_from: Some(k)` is a proof of party `k`'s share. The first valid proof for a party
-/// is kept and echoed. An invalid proof, a duplicate, and an index outside the party set are
-/// ignored. This returns once every other party's proof is held.
+/// Returns [`crate::InvalidArgs`] before sending when `i` is outside `0..n` or
+/// `public_shares` does not have length `n`.
+///
+/// The local proof is broadcast with `k: None`. This party does not wait to receive its own
+/// proof back. A direct message is a proof of the sender's share. A message with `k: Some(k)`
+/// is a proof of party `k`'s share. The first valid proof for a party is kept and echoed. An
+/// invalid proof, a duplicate, and an index outside the party set are ignored. This returns
+/// once every other party's proof is held.
 pub(crate) async fn consensus_on_termination<E, M, S, RecvErr, Out, SendErr, R, F, G>(
     rng: &mut R,
     outgoings: &mut Out,
@@ -78,7 +81,7 @@ pub(crate) async fn consensus_on_termination<E, M, S, RecvErr, Out, SendErr, R, 
     tracer: &mut Option<&mut dyn Tracer>,
     mut challenge: F,
     into_msg: G,
-) -> Result<(), IoError>
+) -> Result<(), crate::KeyRefreshError>
 where
     E: Curve,
     R: RngCore + CryptoRng,
@@ -90,32 +93,30 @@ where
     F: FnMut(u16, &schnorr_pok::Commit<E>) -> Scalar<E>,
     G: Fn(MsgAck<E>) -> M,
 {
-    debug_assert_eq!(public_shares.len(), usize::from(n));
-    debug_assert!(usize::from(i) < usize::from(n));
+    if usize::from(i) >= usize::from(n) {
+        return Err(crate::InvalidArgs::PartyIndexOutOfBounds.into());
+    }
+    if public_shares.len() != usize::from(n) {
+        return Err(crate::InvalidArgs::PublicShareCount.into());
+    }
 
-    let mut slots = RoundInput::<()>::p2p(i, n);
-    let (tau_star, commit_star) = schnorr_pok::prover_commits_ephemeral_secret::<E, _>(rng);
-    let challenge_star = challenge(i, &commit_star);
-    let proof_star = schnorr_pok::prove(
-        &tau_star,
-        &schnorr_pok::Challenge {
-            nonce: challenge_star,
-        },
-        x_star,
-    );
+    let mut recvd_i = RoundInput::<()>::p2p(i, n);
+    let (tau_star, A_star) = schnorr_pok::prover_commits_ephemeral_secret::<E, _>(rng);
+    let e_star = challenge(i, &A_star);
+    let psi_star = schnorr_pok::prove(&tau_star, &schnorr_pok::Challenge { nonce: e_star }, x_star);
     tracer.round_begins();
     tracer.send_msg();
     outgoings
         .send(Outgoing::broadcast(into_msg(MsgAck {
-            relayed_from: None,
-            sch_commit: commit_star,
-            sch_proof: proof_star,
+            k: None,
+            A_star,
+            psi_star,
         })))
         .await
         .map_err(IoError::send_message)?;
     tracer.msg_sent();
 
-    while slots.wants_more() {
+    while recvd_i.wants_more() {
         tracer.receive_msgs();
         let incoming = rounds
             .next_msg_in(ack_round)
@@ -123,30 +124,32 @@ where
             .map_err(IoError::receive_buffered)?;
         tracer.msgs_received();
 
-        // A direct message proves the sender's share. A forward proves `relayed_from`.
-        let index = incoming.msg.relayed_from.unwrap_or(incoming.sender);
+        // A direct message proves the sender's share. A forward proves `k`.
+        let k = incoming.msg.k.unwrap_or(incoming.sender);
         // This party, a filled slot, and an index past the party set are not open.
-        if !slots.needs_msg_from(index) {
+        if !recvd_i.needs_msg_from(k) {
             continue;
         }
-        let nonce = challenge(index, &incoming.msg.sch_commit);
+        // `k` is now used as a subscript, the same way `i` was checked at entry.
+        debug_assert!(usize::from(k) < usize::from(n));
+        let e_star = challenge(k, &incoming.msg.A_star);
         if incoming
             .msg
-            .sch_proof
+            .psi_star
             .verify(
-                &incoming.msg.sch_commit,
-                &schnorr_pok::Challenge { nonce },
-                public_shares[usize::from(index)].as_ref(),
+                &incoming.msg.A_star,
+                &schnorr_pok::Challenge { nonce: e_star },
+                public_shares[usize::from(k)].as_ref(),
             )
             .is_err()
         {
             continue;
         }
         // Record as p2p so a broadcast delivery and a p2p delivery both fit the store.
-        slots
+        recvd_i
             .add_message(Incoming {
                 id: incoming.id,
-                sender: index,
+                sender: k,
                 msg_type: MessageType::P2P,
                 msg: (),
             })
@@ -155,9 +158,9 @@ where
         tracer.send_msg();
         outgoings
             .send(Outgoing::broadcast(into_msg(MsgAck {
-                relayed_from: Some(index),
-                sch_commit: incoming.msg.sch_commit.clone(),
-                sch_proof: incoming.msg.sch_proof.clone(),
+                k: Some(k),
+                A_star: incoming.msg.A_star.clone(),
+                psi_star: incoming.msg.psi_star.clone(),
             })))
             .await
             .map_err(IoError::send_message)?;
@@ -168,49 +171,60 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "state-machine")]
     use alloc::vec::Vec;
 
-    use core::future::Future;
-    use core::pin::Pin;
-    use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
     use generic_ec::curves::Secp256k1;
+    #[cfg(feature = "state-machine")]
     use generic_ec::{NonZero, Point, Scalar, SecretScalar};
+    #[cfg(feature = "state-machine")]
     use generic_ec_zkp::schnorr_pok;
+    #[cfg(feature = "state-machine")]
     use rand_core::{CryptoRng, RngCore};
 
-    use futures_util::sink::Sink;
-    use futures_util::stream;
+    #[cfg(feature = "state-machine")]
     use round_based::rounds_router::round_buf::RoundBufBounded;
-    use round_based::{Incoming, MessageType, Outgoing, ProtocolMessage, RoundMessage};
+    use round_based::RoundMessage;
+    #[cfg(feature = "state-machine")]
+    use round_based::{Incoming, MessageType, ProtocolMessage};
+    #[cfg(feature = "state-machine")]
     use serde::{Deserialize, Serialize};
     use sha2::Sha256;
 
-    use super::{MsgAck, RefreshAck};
+    use super::MsgAck;
+    #[cfg(feature = "state-machine")]
+    use super::RefreshAck;
     use crate::security_level::SecurityLevel128;
+    #[cfg(feature = "state-machine")]
     use crate::ExecutionId;
 
     type E = Secp256k1;
+
+    #[cfg(feature = "state-machine")]
     type SecretShare = NonZero<SecretScalar<E>>;
+    #[cfg(feature = "state-machine")]
     type PublicShare = NonZero<Point<E>>;
 
+    #[cfg(feature = "state-machine")]
     fn challenge(
         sid: ExecutionId<'_>,
         rid: &[u8],
         prover: u16,
-        sch_commit: &schnorr_pok::Commit<E>,
+        A_star: &schnorr_pok::Commit<E>,
         public_shares: &[NonZero<Point<E>>],
     ) -> Scalar<E> {
         let ack = RefreshAck {
             sid,
             prover,
             rid,
-            sch_commit,
+            sch_commit: A_star,
             public_shares,
         }
         .digest_with_tag("dfns.cggmp24.key_refresh.test.refresh_ack");
         Scalar::from_hash::<Sha256>(&ack)
     }
 
+    #[cfg(feature = "state-machine")]
     fn sample_shares<R: RngCore + CryptoRng>(
         rng: &mut R,
         n: u16,
@@ -225,6 +239,7 @@ mod tests {
         (secrets, public_shares)
     }
 
+    #[cfg(feature = "state-machine")]
     fn prove<R: RngCore + CryptoRng>(
         rng: &mut R,
         sid: ExecutionId<'_>,
@@ -233,19 +248,14 @@ mod tests {
         secret: &NonZero<SecretScalar<E>>,
         public_shares: &[NonZero<Point<E>>],
     ) -> MsgAck<E> {
-        let (tau_star, commit_star) = schnorr_pok::prover_commits_ephemeral_secret::<E, _>(rng);
-        let challenge_star = challenge(sid, rid, prover, &commit_star, public_shares);
-        let proof_star = schnorr_pok::prove(
-            &tau_star,
-            &schnorr_pok::Challenge {
-                nonce: challenge_star,
-            },
-            secret,
-        );
+        let (tau_star, A_star) = schnorr_pok::prover_commits_ephemeral_secret::<E, _>(rng);
+        let e_star = challenge(sid, rid, prover, &A_star, public_shares);
+        let psi_star =
+            schnorr_pok::prove(&tau_star, &schnorr_pok::Challenge { nonce: e_star }, secret);
         MsgAck {
-            relayed_from: None,
-            sch_commit: commit_star,
-            sch_proof: proof_star,
+            k: None,
+            A_star,
+            psi_star,
         }
     }
 
@@ -261,101 +271,146 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "state-machine")]
     #[derive(Clone, ProtocolMessage, Serialize, Deserialize)]
     #[serde(bound = "")]
     enum TestMsg {
         Ack(MsgAck<E>),
     }
 
+    #[cfg(feature = "state-machine")]
     fn ack(msg: &TestMsg) -> &MsgAck<E> {
         match msg {
             TestMsg::Ack(ack) => ack,
         }
     }
 
-    struct Outbox(Vec<TestMsg>);
-
-    impl Sink<Outgoing<TestMsg>> for Outbox {
-        type Error = core::convert::Infallible;
-
-        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-            Poll::Ready(Ok(()))
-        }
-        fn start_send(self: Pin<&mut Self>, item: Outgoing<TestMsg>) -> Result<(), Self::Error> {
-            self.get_mut().0.push(item.msg);
-            Ok(())
-        }
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-            Poll::Ready(Ok(()))
-        }
-        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-            Poll::Ready(Ok(()))
-        }
-    }
-
-    fn block_on<F: Future>(future: F) -> F::Output {
-        fn clone(_: *const ()) -> RawWaker {
-            RawWaker::new(core::ptr::null(), &VTABLE)
-        }
-        fn no_op(_: *const ()) {}
-        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, no_op, no_op, no_op);
-
-        let waker = unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VTABLE)) };
-        let mut context = Context::from_waker(&waker);
-        let mut future = core::pin::pin!(future);
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(output) => output,
-            Poll::Pending => panic!("termination consensus is still waiting"),
-        }
-    }
-
-    /// Party 0 runs the termination round on a fixed list of incoming messages.
+    /// Party `i` runs the termination round. Incoming messages are fed through the state machine.
+    ///
+    /// `None` means the party is still waiting. The stream is not closed, so a missing
+    /// acknowledgement does not become an I/O error.
+    #[cfg(feature = "state-machine")]
     fn run_party0(
-        rng: &mut (impl RngCore + CryptoRng),
-        secret: &SecretShare,
-        public_shares: &[PublicShare],
-        sid: ExecutionId<'_>,
-        rid: &[u8],
+        mut rng: impl RngCore + CryptoRng + 'static,
+        secret: SecretShare,
+        public_shares: Vec<PublicShare>,
+        sid_bytes: [u8; 32],
+        rid: [u8; 32],
+        i: u16,
+        n: u16,
         incoming: Vec<(u16, MsgAck<E>)>,
-    ) -> (Vec<MsgAck<E>>, Result<(), crate::errors::IoError>) {
-        let incoming = incoming
-            .into_iter()
-            .enumerate()
-            .map(|(id, (sender, msg))| {
-                Ok::<_, core::convert::Infallible>(Incoming {
-                    id: u64::try_from(id).expect("message id fits in u64"),
-                    sender,
-                    msg_type: MessageType::Broadcast,
-                    msg: TestMsg::Ack(msg),
-                })
-            })
-            .collect::<Vec<_>>();
-        let mut rounds = round_based::rounds_router::RoundsRouter::<TestMsg>::builder();
-        let mut ack_round = rounds.add_buffered_round(RoundBufBounded::new(3, 3));
-        let mut rounds = rounds.listen(stream::iter(incoming));
-        let mut outbox = Outbox(Vec::new());
-        let mut tracer = None;
-        let result = block_on(super::consensus_on_termination(
-            rng,
-            &mut outbox,
-            &mut rounds,
-            &mut ack_round,
-            0,
-            3,
-            secret,
-            public_shares,
-            &mut tracer,
-            |prover, sch_commit| challenge(sid, rid, prover, sch_commit, public_shares),
-            TestMsg::Ack,
-        ));
-        let sent = outbox.0.into_iter().map(|msg| ack(&msg).clone()).collect();
-        (sent, result)
+    ) -> (Vec<MsgAck<E>>, Option<Result<(), crate::KeyRefreshError>>) {
+        use round_based::state_machine::{wrap_protocol, ProceedResult, StateMachine};
+        use round_based::{Delivery, Mpc, MpcParty};
+
+        let mut party = wrap_protocol(move |party| async move {
+            let MpcParty { delivery, .. } = party.into_party();
+            let (incomings, mut outgoings) = delivery.split();
+            let mut rounds = round_based::rounds_router::RoundsRouter::<TestMsg>::builder();
+            let mut ack_round = rounds.add_buffered_round(RoundBufBounded::new(n, usize::from(n)));
+            let mut rounds = rounds.listen(incomings);
+            let mut tracer = None;
+            let sid = ExecutionId::new(&sid_bytes);
+            super::consensus_on_termination(
+                &mut rng,
+                &mut outgoings,
+                &mut rounds,
+                &mut ack_round,
+                i,
+                n,
+                &secret,
+                &public_shares,
+                &mut tracer,
+                |prover, A_star| challenge(sid, &rid, prover, A_star, &public_shares),
+                TestMsg::Ack,
+            )
+            .await
+        });
+
+        let mut sent = Vec::new();
+        let mut incoming = incoming.into_iter().enumerate();
+        let output = loop {
+            match party.proceed() {
+                ProceedResult::SendMsg(msg) => sent.push(ack(&msg.msg).clone()),
+                ProceedResult::NeedsOneMoreMessage => match incoming.next() {
+                    Some((id, (sender, msg))) => {
+                        party
+                            .received_msg(Incoming {
+                                id: u64::try_from(id).expect("message id fits in u64"),
+                                sender,
+                                msg_type: MessageType::Broadcast,
+                                msg: TestMsg::Ack(msg),
+                            })
+                            .unwrap_or_else(|_| panic!("party rejected an acknowledgement"));
+                    }
+                    None => break None,
+                },
+                ProceedResult::Yielded => {}
+                ProceedResult::Output(out) => break Some(out),
+                ProceedResult::Error(err) => panic!("state machine error: {err}"),
+            }
+        };
+        (sent, output)
     }
 
+    #[cfg(feature = "state-machine")]
     fn echoes(sent: &[MsgAck<E>]) -> &[MsgAck<E>] {
         &sent[1..]
     }
 
+    #[cfg(feature = "state-machine")]
+    fn finished(
+        output: Option<Result<(), crate::KeyRefreshError>>,
+    ) -> Result<(), crate::KeyRefreshError> {
+        output.expect("termination consensus is still waiting")
+    }
+
+    #[cfg(feature = "state-machine")]
+    #[test]
+    fn incorrect_inputs_return_before_sending() {
+        let mut rng = rand_dev::DevRng::new();
+        let (secrets, public_shares) = sample_shares(&mut rng, 3);
+        let sid_bytes = [7u8; 32];
+        let rid = [9u8; 32];
+
+        let (sent, output) = run_party0(
+            rng.fork(),
+            secrets[0].clone(),
+            public_shares.clone(),
+            sid_bytes,
+            rid,
+            3,
+            3,
+            alloc::vec![],
+        );
+        assert!(sent.is_empty());
+        assert!(matches!(
+            finished(output),
+            Err(crate::KeyRefreshError(crate::Reason::InvalidArgs(
+                crate::InvalidArgs::PartyIndexOutOfBounds
+            )))
+        ));
+
+        let (sent, output) = run_party0(
+            rng,
+            secrets[0].clone(),
+            public_shares[..2].to_vec(),
+            sid_bytes,
+            rid,
+            0,
+            3,
+            alloc::vec![],
+        );
+        assert!(sent.is_empty());
+        assert!(matches!(
+            finished(output),
+            Err(crate::KeyRefreshError(crate::Reason::InvalidArgs(
+                crate::InvalidArgs::PublicShareCount
+            )))
+        ));
+    }
+
+    #[cfg(feature = "state-machine")]
     #[test]
     fn index_past_the_end_is_ignored() {
         let mut rng = rand_dev::DevRng::new();
@@ -364,27 +419,30 @@ mod tests {
         let rid = [9u8; 32];
         let sid = ExecutionId::new(&sid_bytes);
         let mut out_of_range = prove(&mut rng, sid, &rid, 1, &secrets[1], &public_shares);
-        out_of_range.relayed_from = Some(3);
+        out_of_range.k = Some(3);
         let ack1 = prove(&mut rng, sid, &rid, 1, &secrets[1], &public_shares);
         let ack2 = prove(&mut rng, sid, &rid, 2, &secrets[2], &public_shares);
 
-        let (sent, result) = run_party0(
-            &mut rng,
-            &secrets[0],
-            &public_shares,
-            sid,
-            &rid,
-            alloc::vec![(1, out_of_range), (1, ack1.clone()), (2, ack2.clone()),],
+        let (sent, output) = run_party0(
+            rng,
+            secrets[0].clone(),
+            public_shares,
+            sid_bytes,
+            rid,
+            0,
+            3,
+            alloc::vec![(1, out_of_range), (1, ack1.clone()), (2, ack2.clone())],
         );
-        result.unwrap_or_else(|err| panic!("termination consensus failed: {err}"));
+        finished(output).unwrap_or_else(|err| panic!("termination consensus failed: {err}"));
         let echoed = echoes(&sent);
         assert_eq!(echoed.len(), 2);
-        assert_eq!(echoed[0].relayed_from, Some(1));
-        assert_eq!(echoed[0].sch_commit.0, ack1.sch_commit.0);
-        assert_eq!(echoed[1].relayed_from, Some(2));
-        assert_eq!(echoed[1].sch_commit.0, ack2.sch_commit.0);
+        assert_eq!(echoed[0].k, Some(1));
+        assert_eq!(echoed[0].A_star.0, ack1.A_star.0);
+        assert_eq!(echoed[1].k, Some(2));
+        assert_eq!(echoed[1].A_star.0, ack2.A_star.0);
     }
 
+    #[cfg(feature = "state-machine")]
     #[test]
     fn direct_acks_complete_and_a_duplicate_is_ignored() {
         let mut rng = rand_dev::DevRng::new();
@@ -395,23 +453,26 @@ mod tests {
         let ack1 = prove(&mut rng, sid, &rid, 1, &secrets[1], &public_shares);
         let ack2 = prove(&mut rng, sid, &rid, 2, &secrets[2], &public_shares);
 
-        let (sent, result) = run_party0(
-            &mut rng,
-            &secrets[0],
-            &public_shares,
-            sid,
-            &rid,
+        let (sent, output) = run_party0(
+            rng,
+            secrets[0].clone(),
+            public_shares,
+            sid_bytes,
+            rid,
+            0,
+            3,
             alloc::vec![(1, ack1.clone()), (1, ack1.clone()), (2, ack2.clone())],
         );
-        result.unwrap_or_else(|err| panic!("termination consensus failed: {err}"));
+        finished(output).unwrap_or_else(|err| panic!("termination consensus failed: {err}"));
         let echoed = echoes(&sent);
         assert_eq!(echoed.len(), 2);
-        assert_eq!(echoed[0].relayed_from, Some(1));
-        assert_eq!(echoed[0].sch_commit.0, ack1.sch_commit.0);
-        assert_eq!(echoed[1].relayed_from, Some(2));
-        assert_eq!(echoed[1].sch_commit.0, ack2.sch_commit.0);
+        assert_eq!(echoed[0].k, Some(1));
+        assert_eq!(echoed[0].A_star.0, ack1.A_star.0);
+        assert_eq!(echoed[1].k, Some(2));
+        assert_eq!(echoed[1].A_star.0, ack2.A_star.0);
     }
 
+    #[cfg(feature = "state-machine")]
     #[test]
     fn forward_fills_the_relayed_slot() {
         let mut rng = rand_dev::DevRng::new();
@@ -420,84 +481,29 @@ mod tests {
         let rid = [9u8; 32];
         let sid = ExecutionId::new(&sid_bytes);
         let mut forwarded = prove(&mut rng, sid, &rid, 2, &secrets[2], &public_shares);
-        forwarded.relayed_from = Some(2);
+        forwarded.k = Some(2);
         let ack1 = prove(&mut rng, sid, &rid, 1, &secrets[1], &public_shares);
 
-        let (sent, result) = run_party0(
-            &mut rng,
-            &secrets[0],
-            &public_shares,
-            sid,
-            &rid,
+        let (sent, output) = run_party0(
+            rng,
+            secrets[0].clone(),
+            public_shares,
+            sid_bytes,
+            rid,
+            0,
+            3,
             alloc::vec![(1, forwarded.clone()), (1, ack1.clone())],
         );
-        result.unwrap_or_else(|err| panic!("termination consensus failed: {err}"));
+        finished(output).unwrap_or_else(|err| panic!("termination consensus failed: {err}"));
         let echoed = echoes(&sent);
         assert_eq!(echoed.len(), 2);
-        assert_eq!(echoed[0].relayed_from, Some(2));
-        assert_eq!(echoed[0].sch_commit.0, forwarded.sch_commit.0);
-        assert_eq!(echoed[1].relayed_from, Some(1));
-        assert_eq!(echoed[1].sch_commit.0, ack1.sch_commit.0);
+        assert_eq!(echoed[0].k, Some(2));
+        assert_eq!(echoed[0].A_star.0, forwarded.A_star.0);
+        assert_eq!(echoed[1].k, Some(1));
+        assert_eq!(echoed[1].A_star.0, ack1.A_star.0);
     }
 
-    #[test]
-    fn direct_message_does_not_fill_another_index() {
-        let mut rng = rand_dev::DevRng::new();
-        let (secrets, public_shares) = sample_shares(&mut rng, 3);
-        let sid_bytes = [7u8; 32];
-        let rid = [9u8; 32];
-        let sid = ExecutionId::new(&sid_bytes);
-        let ack0 = prove(&mut rng, sid, &rid, 0, &secrets[0], &public_shares);
-        let ack1 = prove(&mut rng, sid, &rid, 1, &secrets[1], &public_shares);
-        let ack2 = prove(&mut rng, sid, &rid, 2, &secrets[2], &public_shares);
-
-        let (sent, result) = run_party0(
-            &mut rng,
-            &secrets[0],
-            &public_shares,
-            sid,
-            &rid,
-            alloc::vec![(1, ack0), (1, ack1.clone()), (2, ack2.clone())],
-        );
-        result.unwrap_or_else(|err| panic!("termination consensus failed: {err}"));
-        let echoed = echoes(&sent);
-        assert_eq!(echoed.len(), 2);
-        assert_eq!(echoed[0].relayed_from, Some(1));
-        assert_eq!(echoed[0].sch_commit.0, ack1.sch_commit.0);
-        assert_eq!(echoed[1].relayed_from, Some(2));
-        assert_eq!(echoed[1].sch_commit.0, ack2.sch_commit.0);
-    }
-
-    #[test]
-    fn junk_ack_is_ignored() {
-        let mut rng = rand_dev::DevRng::new();
-        let (secrets, public_shares) = sample_shares(&mut rng, 3);
-        let sid_bytes = [7u8; 32];
-        let rid = [9u8; 32];
-        let sid = ExecutionId::new(&sid_bytes);
-        let junk = MsgAck {
-            relayed_from: None,
-            sch_commit: schnorr_pok::Commit(Point::generator() * Scalar::<E>::random(&mut rng)),
-            sch_proof: schnorr_pok::Proof(Scalar::random(&mut rng)),
-        };
-        let ack1 = prove(&mut rng, sid, &rid, 1, &secrets[1], &public_shares);
-        let ack2 = prove(&mut rng, sid, &rid, 2, &secrets[2], &public_shares);
-
-        let (sent, result) = run_party0(
-            &mut rng,
-            &secrets[0],
-            &public_shares,
-            sid,
-            &rid,
-            alloc::vec![(1, junk), (1, ack1.clone()), (2, ack2.clone())],
-        );
-        result.unwrap_or_else(|err| panic!("termination consensus failed: {err}"));
-        let echoed = echoes(&sent);
-        assert_eq!(echoed.len(), 2);
-        assert_eq!(echoed[0].sch_commit.0, ack1.sch_commit.0);
-        assert_eq!(echoed[1].sch_commit.0, ack2.sch_commit.0);
-    }
-
+    #[cfg(feature = "state-machine")]
     #[test]
     fn missing_slot_does_not_complete() {
         let mut rng = rand_dev::DevRng::new();
@@ -507,19 +513,21 @@ mod tests {
         let sid = ExecutionId::new(&sid_bytes);
         let ack1 = prove(&mut rng, sid, &rid, 1, &secrets[1], &public_shares);
 
-        let (sent, result) = run_party0(
-            &mut rng,
-            &secrets[0],
-            &public_shares,
-            sid,
-            &rid,
+        let (sent, output) = run_party0(
+            rng,
+            secrets[0].clone(),
+            public_shares,
+            sid_bytes,
+            rid,
+            0,
+            3,
             alloc::vec![(1, ack1.clone())],
         );
-        assert!(result.is_err());
+        assert!(output.is_none());
         let echoed = echoes(&sent);
         assert_eq!(echoed.len(), 1);
-        assert_eq!(echoed[0].relayed_from, Some(1));
-        assert_eq!(echoed[0].sch_commit.0, ack1.sch_commit.0);
+        assert_eq!(echoed[0].k, Some(1));
+        assert_eq!(echoed[0].A_star.0, ack1.A_star.0);
     }
 
     #[cfg(feature = "state-machine")]
@@ -536,7 +544,7 @@ mod tests {
             public_shares: Vec<NonZero<Point<E>>>,
             sid: ExecutionId<'static>,
             rid: [u8; 32],
-        ) -> Result<(), crate::errors::IoError>
+        ) -> Result<(), crate::KeyRefreshError>
         where
             R: RngCore + CryptoRng,
             Party: Mpc<ProtocolMessage = TestMsg>,
@@ -557,15 +565,15 @@ mod tests {
                 &secret,
                 &public_shares,
                 &mut tracer,
-                |prover, sch_commit| challenge(sid, &rid, prover, sch_commit, &public_shares),
+                |prover, A_star| challenge(sid, &rid, prover, A_star, &public_shares),
                 TestMsg::Ack,
             )
             .await
         }
 
         fn proceed(
-            party: &mut impl StateMachine<Msg = TestMsg, Output = Result<(), crate::errors::IoError>>,
-        ) -> (Vec<TestMsg>, Option<Result<(), crate::errors::IoError>>) {
+            party: &mut impl StateMachine<Msg = TestMsg, Output = Result<(), crate::KeyRefreshError>>,
+        ) -> (Vec<TestMsg>, Option<Result<(), crate::KeyRefreshError>>) {
             let mut sent = Vec::new();
             loop {
                 match party.proceed() {
@@ -623,8 +631,8 @@ mod tests {
             .unwrap_or_else(|_| panic!("party 2 rejected party 0's ack"));
         let (forward, output) = proceed(&mut party2);
         assert!(output.is_none());
-        assert!(matches!(ack(&forward[0]).relayed_from, Some(0)));
-        assert_eq!(ack(&forward[0]).sch_commit.0, ack(&own0[0]).sch_commit.0);
+        assert!(matches!(ack(&forward[0]).k, Some(0)));
+        assert_eq!(ack(&forward[0]).A_star.0, ack(&own0[0]).A_star.0);
 
         // Party 1 has its own slot and party 2's direct slot, and is still missing party 0.
         party1

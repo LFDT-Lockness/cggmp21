@@ -119,6 +119,8 @@ enum Reason {
 enum InvalidArgs {
     #[displaydoc("party index `i` is out of bounds (must be < n)")]
     PartyIndexOutOfBounds,
+    #[displaydoc("public share vector length does not match `n`")]
+    PublicShareCount,
 }
 
 impl From<ProtocolAborted> for Reason {

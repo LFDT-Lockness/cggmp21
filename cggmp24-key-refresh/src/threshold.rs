@@ -629,12 +629,12 @@ where
         x_star,
         public_shares,
         &mut tracer,
-        |prover, sch_commit| {
+        |prover, A_star| {
             let ack = ack::RefreshAck {
                 sid,
                 prover,
                 rid: rid.as_ref(),
-                sch_commit,
+                sch_commit: A_star,
                 public_shares,
             }
             .digest_with_tag(prefixed!("refresh_ack"));
